@@ -2,6 +2,42 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-06 UI 动效试点（fork-2.2.1.1）
+
+参照 Telegram Android 的手感动效做的最小范围试点，只动「按下反馈」和「页面转场」，
+不改布局、配色和字号。
+
+**改动**
+
+- 新增 `lib/common/widgets/pressable_scale.dart`：按下时缩到 0.96（90ms），
+  松手 260ms 回弹（`Curves.easeOutBack`）；指针移动超过 12px 判定为滑动并取消
+  按压。用 `Listener` 实现，不吞手势，不影响 `InkWell` 点击和长按。
+  参数参考 Telegram `ScaleStateListAnimator`（按下 0.9/80ms、松手 350ms 过冲），
+  这里按下幅度和时长都收小，避免列表里显得晃。
+- `VideoCardV`（首页/推荐网格）和 `VideoCardH`（历史、搜索、热门、排行榜、
+  相关视频等横排列表）套上 `PressableScale`。
+- `Style` 增加动效 token：`durationFast` 90ms、`durationBase` 260ms、
+  `curveStandard`（easeOutCubic）、`curveEmphasized`（easeOutBack）、`cardRadius`。
+- 页面转场默认值 `Transition.native`（Android 原生 Zoom）→ `Transition.sharedAxis`
+  （300ms 水平淡入 + 位移）。改动点在 `lib/utils/storage_pref.dart` 的
+  `Pref.pageTransition`；`lib/utils/theme_utils.dart` 的 `PageTransitionsTheme`
+  对 GetX 路由无效，不要改那里。
+
+**为什么不用 Hero / 自定义转场**
+
+GetX 的 `Transition.native` 分支在 git 依赖里硬编码了 `ZoomPageTransitionsBuilder`，
+改主题无效；`Transition.sharedAxis` 是 GetX 自带、全局生效的入口，零依赖改动。
+
+**验证**
+
+- `flutter analyze --no-pub --no-fatal-infos`：0 error / 0 warning / 40 info（基线）。
+- 未做真机验证：本机 `flutter test` 受 `nativeapi` / MSVC 限制跑不了，CI 也没有 test。
+  按压反馈和转场效果需装 APK 实际滑动确认。
+
+**回滚**
+
+`git revert` 本次提交即可；三处改动互相独立，也可以只回滚转场默认值。
+
 ## 2026-11-24 上游同步 2.2.0.2 → 2.2.1（16 个提交）
 
 合并上游 2.2.1。fork 侧的播放上报、首页重排、不感兴趣、内容偏好和诊断日志
