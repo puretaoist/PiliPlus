@@ -88,6 +88,13 @@ List<SettingsModel> get replySettings => [
     setKey: SettingBoxKey.filterIntro,
     defaultVal: false,
   ),
+  const SwitchModel(
+    title: '标记疑似 AI 评论',
+    subtitle: '按账号昵称、等级和文本特征本地打分，只提示不拦截',
+    leading: Icon(Icons.smart_toy_outlined),
+    setKey: SettingBoxKey.aiCommentFilter,
+    defaultVal: false,
+  ),
   getBanWordModel(
     title: '评论关键词过滤',
     key: SettingBoxKey.banWordForReply,

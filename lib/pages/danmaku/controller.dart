@@ -7,6 +7,8 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/bas/bas_models.dart';
+import 'package:PiliPlus/utils/bas/bas_parser.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
@@ -27,11 +29,15 @@ class PlDanmakuController {
   late final _isLogin = Accounts.main.isLogin;
 
   final Map<int, List<DanmakuElem>> _dmSegMap = HashMap();
+  final List<BasDanmaku> _basDanmaku = [];
   // 已请求的段落标记
   late final Set<int> _requestedSeg = HashSet();
 
+  List<BasDanmaku> get basDanmaku => _basDanmaku;
+
   void dispose() {
     _dmSegMap.clear();
+    _basDanmaku.clear();
     _requestedSeg.clear();
   }
 
@@ -83,6 +89,28 @@ class PlDanmakuController {
         if (shouldFilter && filters.remove(element)) {
           continue;
         }
+      }
+
+      if (element.mode == 9) {
+        if (_basDanmaku.length >= 200) continue;
+        try {
+          final program = BasScriptParser.parse(element.content);
+          _basDanmaku.add(
+            BasDanmaku(
+              id: element.id.toInt(),
+              startTimeMs: element.progress,
+              source: element.content,
+              program: program,
+              userHash: element.midHash,
+              isSelf: element.isSelf,
+              color: element.color,
+              fontScale: element.fontsize.toDouble() / 25,
+            ),
+          );
+        } catch (_) {
+          // 无法解析的 BAS 脚本直接忽略，不降级成普通滚动弹幕。
+        }
+        continue;
       }
 
       final int pos = element.progress ~/ 100; //每0.1秒存储一次

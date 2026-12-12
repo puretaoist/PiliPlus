@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/build_config.dart';
@@ -16,6 +17,7 @@ import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
+import 'package:PiliPlus/utils/cold_start.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/desktop/calc_window_position.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
@@ -25,6 +27,7 @@ import 'package:PiliPlus/utils/font_utils.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/json_file_handler.dart';
 import 'package:PiliPlus/utils/max_screen_size.dart';
+import 'package:PiliPlus/utils/network/auto_cdn_selector.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
@@ -135,7 +138,14 @@ void main() async {
 
   Request();
   Request.setCookie();
+  unawaited(ColdStartClient.instance.prefetch());
   RequestUtils.syncHistoryStatus();
+  AutoCdnSelector.instance.restore();
+  if (Pref.autoCdn) {
+    Timer(const Duration(seconds: 12), () {
+      unawaited(AutoCdnSelector.instance.ensureFresh());
+    });
+  }
 
   SmartDialog.config.toast = SmartConfigToast(displayType: .onlyRefresh);
 

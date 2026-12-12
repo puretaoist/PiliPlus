@@ -9,6 +9,7 @@ import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/api_type.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
+import 'package:PiliPlus/utils/network/bili_app_profile.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -20,7 +21,9 @@ import 'package:material_ui/material_ui.dart';
 final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
 
 class AccountManager extends Interceptor {
-  AccountManager();
+  AccountManager(this._client);
+
+  final Dio _client;
 
   static String blockServer = Pref.blockServer;
 
@@ -56,6 +59,7 @@ class AccountManager extends Interceptor {
     }
 
     final isApp = path.startsWith(HttpString.appBaseUrl);
+    final profile = options.extra['biliProfile'] as BiliAppProfile?;
 
     if (isApp && options.responseType == ResponseType.bytes) {
       options.headers.addAll(account.grpcHeaders);
@@ -69,6 +73,7 @@ class AccountManager extends Interceptor {
 
     options.headers
       ..addAll(account.headers)
+      ..addAll(profile?.headers ?? const {})
       ..['referer'] ??= HttpString.baseUrl;
 
     // app端不需要管理cookie
@@ -81,7 +86,18 @@ class AccountManager extends Interceptor {
         if (!account.accessKey.isNullOrEmpty) {
           dataPtr['access_key'] = account.accessKey!;
         }
-        AppSign.appSign(dataPtr..remove('sign'));
+        if (profile case final profile?) {
+          for (final entry in profile.defaultParams.entries) {
+            dataPtr.putIfAbsent(entry.key, () => entry.value);
+          }
+          AppSign.appSign(
+            dataPtr..remove('sign'),
+            appkey: profile.appKey,
+            appsec: profile.appSec,
+          );
+        } else {
+          AppSign.appSign(dataPtr..remove('sign'));
+        }
         // if (kDebugMode) debugPrint(dataPtr.toString());
       }
       return handler.next(options);
@@ -116,6 +132,14 @@ class AccountManager extends Interceptor {
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
+    if (_retrySignedOnDenied(
+      response.requestOptions,
+      response.data,
+      (res) => handler.resolve(res),
+      (err) => handler.reject(err),
+    )) {
+      return;
+    }
     if (_boundRequestAccount(response.requestOptions) case final account?) {
       final future = _saveCookies(
         account,
@@ -148,6 +172,15 @@ class AccountManager extends Interceptor {
     if (options.method != 'POST') toast(err);
 
     if (err.response case final res?) {
+      if (_retrySignedOnDenied(
+        options,
+        res.data,
+        (response) => handler.resolve(response),
+        (error) => handler.reject(error),
+        status: res.statusCode,
+      )) {
+        return;
+      }
       if (_boundRequestAccount(options) case final account?) {
         _saveCookies(account, res).then(
           (_) => handler.next(err),
@@ -163,6 +196,64 @@ class AccountManager extends Interceptor {
       }
     }
     return handler.next(err);
+  }
+
+  bool _retrySignedOnDenied(
+    RequestOptions options,
+    Object? data,
+    void Function(Response<dynamic>) resolve,
+    void Function(DioException) reject, {
+    int? status,
+  }) {
+    if (options.method != 'GET' ||
+        !options.path.startsWith(HttpString.appBaseUrl) ||
+        options.extra['_signedRetry'] == true) {
+      return false;
+    }
+    final code = data is Map ? data['code'] : null;
+    final denied =
+        status == 403 ||
+        status == 401 ||
+        code == -403 ||
+        code == 403 ||
+        code == -401;
+    if (!denied) return false;
+    options.extra['_signedRetry'] = true;
+    options.queryParameters
+      ..remove('sign')
+      ..remove('appkey')
+      ..remove('ts');
+    _client
+        .request<dynamic>(
+          options.path,
+          data: options.data,
+          queryParameters: options.queryParameters,
+          cancelToken: options.cancelToken,
+          options: Options(
+            method: options.method,
+            headers: options.headers,
+            extra: options.extra,
+            responseType: options.responseType,
+            contentType: options.contentType,
+            followRedirects: options.followRedirects,
+            maxRedirects: options.maxRedirects,
+            receiveDataWhenStatusError: options.receiveDataWhenStatusError,
+            validateStatus: options.validateStatus,
+          ),
+        )
+        .then(resolve)
+        .catchError((Object error, StackTrace stack) {
+          reject(
+            error is DioException
+                ? error
+                : DioException(
+                    requestOptions: options,
+                    error: error,
+                    stackTrace: stack,
+                  ),
+          );
+        });
+    return true;
   }
 
   static void toast(DioException err) {

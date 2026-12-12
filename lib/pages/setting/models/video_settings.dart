@@ -80,6 +80,20 @@ List<SettingsModel> get videoSettings => [
     setKey: SettingBoxKey.cdnSpeedTest,
     defaultVal: true,
   ),
+  const SwitchModel(
+    title: '自动测速选线',
+    subtitle: '启动后按当前网络测速，自动选择最快且非 PCDN 的线路；每小时最多一次',
+    leading: Icon(Icons.auto_awesome_outlined),
+    setKey: SettingBoxKey.autoCdn,
+    defaultVal: false,
+  ),
+  const SwitchModel(
+    title: 'DoH 域名解析',
+    subtitle: '优先使用 B 站 HTTPDNS / Cloudflare DoH，失败自动回退系统 DNS；HTTP/2 关闭时生效',
+    leading: Icon(Icons.dns_outlined),
+    setKey: SettingBoxKey.enableDoh,
+    defaultVal: false,
+  ),
   SwitchModel(
     title: '音频不跟随 CDN 设置',
     subtitle: '直接采用备用 URL，可解决部分视频无声',

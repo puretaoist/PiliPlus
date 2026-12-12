@@ -11,6 +11,7 @@ abstract final class DmUtils {
     4 => DanmakuItemType.bottom,
     5 => DanmakuItemType.top,
     7 => DanmakuItemType.special,
+    9 => DanmakuItemType.special,
     _ => DanmakuItemType.scroll,
   };
 

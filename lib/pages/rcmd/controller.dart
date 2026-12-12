@@ -2,15 +2,33 @@ import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
+import 'package:PiliPlus/models/home/rcmd/interest_choose.dart';
 import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/pages/common/common_controller.dart'
     show RefreshImplMixin;
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
+import 'package:PiliPlus/pages/rcmd/interest_sheet.dart';
 import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
+import 'package:PiliPlus/utils/network/bili_app_profile.dart';
+import 'package:PiliPlus/utils/network/page_action_tracker.dart';
 import 'package:PiliPlus/utils/rcmd_resort.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:get/get.dart';
+import 'package:material_ui/material_ui.dart';
+
+enum _RcmdTrigger {
+  normal(0, true),
+  interest(3, true),
+  pullDown(6, true),
+  pullUp(8, false);
+
+  final int flush;
+  final bool pull;
+  const _RcmdTrigger(this.flush, this.pull);
+}
 
 class RcmdController extends CommonListController with RefreshImplMixin {
   late bool enableSaveLastData = Pref.enableSaveLastData;
@@ -21,9 +39,13 @@ class RcmdController extends CommonListController with RefreshImplMixin {
   int? lastRefreshAt;
   late bool savedRcmdTip = Pref.savedRcmdTip;
 
-  // app 推荐接口的会话内请求计数（刷新归零、每次成功后 +1）
-  int _flush = 0;
+  _RcmdTrigger _trigger = _RcmdTrigger.normal;
+  bool _loaded = false;
+  int? _interestId;
+  String? _interestResult;
+  String? _interestPosIds;
   bool _isRefresh = true;
+  bool _interestShown = false;
 
   /// 原始续推游标（必须在任何重排之前读取）。
   ///
@@ -47,6 +69,10 @@ class RcmdController extends CommonListController with RefreshImplMixin {
   @override
   Future<void> queryData([bool isRefresh = true]) {
     _isRefresh = isRefresh;
+    if (_loaded) {
+      _trigger = isRefresh ? _RcmdTrigger.pullDown : _RcmdTrigger.pullUp;
+    }
+    _loaded = true;
     return super.queryData(isRefresh);
   }
 
@@ -92,8 +118,12 @@ class RcmdController extends CommonListController with RefreshImplMixin {
       // app 接口靠 idx/flush/pull 续推，重排后必须用缓存的原始极值
       RcmdSource.app => VideoHttp.rcmdVideoListApp(
         idx: _cursor(first: _isRefresh),
-        flush: _flush,
-        pull: _isRefresh,
+        flush: _trigger.flush,
+        pull: _trigger.pull,
+        profile: Pref.hdFeed ? BiliAppProfile.hd : BiliAppProfile.app,
+        interestId: _interestId,
+        interestResult: _interestResult,
+        interestPosIds: _interestPosIds,
       ),
       // 桌面端：与官方 Windows 客户端一致，每次请求 30 条
       RcmdSource.desktop => VideoHttp.rcmdVideoList(
@@ -117,6 +147,51 @@ class RcmdController extends CommonListController with RefreshImplMixin {
       '（$errMsg）',
     );
     return keep;
+  }
+
+  @override
+  bool customHandleResponse(bool isRefresh, Success response) {
+    if (response.response case final RcmdFeedResult data) {
+      final toast = data.toast;
+      if (toast != null && toast.hasToast && toast.message.isNotEmpty) {
+        SmartDialog.showToast(toast.message, displayTime: const Duration(seconds: 2));
+      }
+      final interest = data.interestChoose;
+      if (interest != null && !_interestShown && interest.items.isNotEmpty) {
+        _interestShown = true;
+        _showInterest(interest);
+      }
+    }
+    return false;
+  }
+
+  @override
+  List<RcmdVideoItemAppModel>? getDataList(dynamic response) {
+    return response is RcmdFeedResult ? response.items : null;
+  }
+
+  void _showInterest(InterestChoose interest) {
+    final context = Get.key.currentContext;
+    if (context == null) {
+      _interestShown = false;
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: ColorScheme.of(context).surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => InterestSheet(
+        data: interest,
+        onConfirm: (id, result, posIds) {
+          Navigator.of(context).pop();
+          applyInterest(id: id, result: result, posIds: posIds);
+        },
+      ),
+    );
   }
 
   @override
@@ -151,7 +226,11 @@ class RcmdController extends CommonListController with RefreshImplMixin {
 
     _resort(dataList, freshLength);
 
-    _flush++;
+    if (_trigger == _RcmdTrigger.interest) {
+      _interestId = null;
+      _interestResult = null;
+      _interestPosIds = null;
+    }
   }
 
   /// 在客户端重排本批新内容（只在用户开启「推荐重排」时生效）
@@ -191,8 +270,25 @@ class RcmdController extends CommonListController with RefreshImplMixin {
   Future<void> onRefresh() {
     page = 0;
     isEnd = false;
-    _flush = 0;
+    PageActionTracker.instance.refresh();
     return queryData();
+  }
+
+  Future<void> applyInterest({
+    required int id,
+    required String result,
+    required String posIds,
+  }) {
+    _interestId = id;
+    _interestResult = result;
+    _interestPosIds = posIds;
+    _trigger = _RcmdTrigger.interest;
+    page = 0;
+    isEnd = false;
+    _isRefresh = true;
+    _idxNewest = null;
+    _idxOldest = null;
+    return super.queryData(true);
   }
 
   void toTopAndRefresh() {

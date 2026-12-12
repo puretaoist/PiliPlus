@@ -12,6 +12,7 @@ import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
+import 'package:PiliPlus/utils/network/doh_resolver.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:brotli/brotli.dart';
@@ -36,7 +37,7 @@ class Request {
 
   /// 设置cookie
   static void setCookie() {
-    accountManager = AccountManager();
+    accountManager = AccountManager(dio);
     dio.interceptors.add(accountManager);
     Accounts.refresh();
     LoginUtils.setWebCookie();
@@ -144,17 +145,22 @@ class Request {
       enableSystemProxy = false;
     }
 
-    final http11Adapter = IOHttpClientAdapter(
-      createHttpClient: enableSystemProxy
-          ? () => HttpClient()
-              ..idleTimeout = const Duration(seconds: 15)
-              ..autoUncompress = false
-              ..findProxy = ((_) => 'PROXY $systemProxyHost:$systemProxyPort')
-              ..badCertificateCallback = (cert, host, port) => true
-          : () => HttpClient()
-              ..idleTimeout = const Duration(seconds: 15)
-              ..autoUncompress = false, // Http2Adapter没有自动解压, 统一行为
-    );
+    HttpClient createClient() {
+      final client = HttpClient()
+        ..idleTimeout = const Duration(seconds: 15)
+        ..autoUncompress = false;
+      if (enableSystemProxy) {
+        client
+          ..findProxy = ((_) => 'PROXY $systemProxyHost:$systemProxyPort')
+          ..badCertificateCallback = (cert, host, port) => true;
+      }
+      if (Pref.enableDoh && !_enableHttp2) {
+        client.connectionFactory = DohResolver.connect;
+      }
+      return client;
+    }
+
+    final http11Adapter = IOHttpClientAdapter(createHttpClient: createClient);
 
     final connectionManager = _enableHttp2
         ? ConnectionManager(

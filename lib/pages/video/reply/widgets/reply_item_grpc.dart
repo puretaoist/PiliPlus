@@ -30,6 +30,7 @@ import 'package:PiliPlus/pages/video/reply/widgets/reply_threaded_indent_box.dar
 import 'package:PiliPlus/pages/video/reply/widgets/zan_grpc.dart';
 import 'package:PiliPlus/pages/video/reply_reply/tree.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/ai_comment_detector.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/color_utils.dart';
@@ -593,6 +594,37 @@ class ReplyItemGrpc extends StatelessWidget {
         nameColor: DmUtils.decimalToColor(member.fansMedalColorName.toInt()),
         padding: const .symmetric(horizontal: 6, vertical: 1.5),
       );
+    }
+
+    if (Pref.aiCommentFilter) {
+      final verdict = AiCommentDetector.judgeComment(
+        name: member.name,
+        content: replyItem.content.message,
+        level: member.level.toInt(),
+        hasVerify: member.officialVerifyType > 0,
+        vip: member.vipStatus.toInt(),
+        isReply: replyLevel != 0,
+        mid: replyItem.mid.toInt(),
+        upMid: upMid?.toInt() ?? 0,
+      );
+      if (verdict.isSuspect) {
+        final badge = Tooltip(
+          message: verdict.topReason ?? '疑似 AI 评论',
+          child: PBadge(
+            text: verdict.isFish ? 'AI' : 'AI?',
+            size: .small,
+            isStack: false,
+            fontSize: 9,
+            type: .error,
+          ),
+        );
+        trailing = trailing == null
+            ? badge
+            : Row(
+                mainAxisSize: .min,
+                children: [trailing, const SizedBox(width: 4), badge],
+              );
+      }
     }
 
     return _replyUserInfoLayout(

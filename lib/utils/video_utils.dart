@@ -5,6 +5,7 @@ import 'package:PiliPlus/models/video/play/url.dart'
     show AudioItem, VideoItem, FormatItem;
 import 'package:PiliPlus/models_new/live/live_room_play_info/codec.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
+import 'package:PiliPlus/utils/network/cdn_route.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
@@ -29,9 +30,10 @@ abstract final class VideoUtils {
     bool isAudio = false,
   }) {
     defaultCDNService ??= cdnService;
+    final candidates = CdnRoute.prioritize(urls);
 
     if (defaultCDNService == CDNService.baseUrl) {
-      return urls.first;
+      return candidates.first;
     }
 
     if (defaultCDNService == CDNService.akamai &&
@@ -39,9 +41,9 @@ abstract final class VideoUtils {
       // Akamai URLs have their own signature (e.g. hdnts). Replacing another
       // CDN's host preserves the wrong signature and results in HTTP 403.
       // Keep the API-provided URL intact, including its encoded query string.
-      return urls.firstWhere(
+      return candidates.firstWhere(
         (url) => Uri.tryParse(url)?.host == CDNService.akamai.host,
-        orElse: () => urls.first,
+        orElse: () => candidates.first,
       );
     }
 
@@ -49,7 +51,7 @@ abstract final class VideoUtils {
     String? mcdnUpgcxcode;
 
     String last = '';
-    for (final url in urls) {
+    for (final url in candidates) {
       last = url;
       if (_mirrorRegex.hasMatch(url)) {
         final uri = Uri.parse(url);

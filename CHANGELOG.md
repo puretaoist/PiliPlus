@@ -2,6 +2,61 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-12 功能批次（fork-2.2.2）
+
+参考 bbspace / bdFun / BiliPai 的实现，补齐一批不影响既有上报链路的独立功能。
+
+**网络与播放**
+
+- 新增 `lib/utils/network/cdn_route.dart`：识别并降权 PCDN、裸 IP、
+  `os=mcdn`、非 443 端口和风险域名；只降权不删除，全部线路都不可用时仍可播放。
+- 新增 `lib/utils/network/auto_cdn_selector.dart`：用固定样本做 Range 测速，
+  4 路并行、每线路两轮取较慢值，1 小时缓存并持久化；默认关闭，设置页可开启。
+- 新增 `lib/utils/network/doh_resolver.dart`：B 站 HTTPDNS 优先、Cloudflare DoH
+  兜底，失败回落系统 DNS；仅 HTTP/1.1 下接管连接，默认关闭。
+- 推荐流新增干净 app 身份 `lib/utils/network/bili_app_profile.dart`，
+  「使用 HD 推荐池」可在设置页切换，默认开启。
+- `feedDislike` 增加 `action_id`，页面生命周期内稳定，刷新时换新。
+- 新增签名失效重试：仅 `GET`、仅 `app.bilibili.com`，401/403 或业务
+  `403/-403/-401` 时清空签名参数重试一次，带防循环标记。
+- 推荐流 `flush` 改为明确语义：首次 0、下拉 6、加载更多 8、兴趣选择 3。
+- 新增首页兴趣选择弹层，支持性别、年龄、一级/二级兴趣，提交后刷新推荐。
+
+**弹幕**
+
+- 新增 `lib/utils/bas/`：BAS（mode 9）词法、语法、时间轴、绘制和覆盖层。
+  支持 text/button/path、模板、并行/串行动画、CSS 缓动、颜色和透明度插值。
+  mode 9 不再落入普通滚动弹幕；解析失败的脚本直接忽略。
+- 文本测量带 LRU 缓存；单页最多保留 200 个脚本，同屏最多叠加 4 个脚本。
+
+**冷启动与评论**
+
+- 新增 `lib/utils/cold_start.dart`：手写最小 protobuf 编解码，调用
+  `bilibili.app.coldstart.v1.ColdStart/GetColdStartDeferredData` 获取 IP 归属，
+  24 小时缓存；仅做区域缓存，不参与风控或上报。
+- 新增 `lib/utils/ai_comment_detector.dart`：按昵称、签名、等级、认证、大会员
+  和文本规则本地打分，评论区显示 `AI` / `AI?` 标记，只提示不拦截；默认关闭。
+
+**已确认**
+
+- 响度均衡已具备 `dynaudnorm` / `loudnorm` 预设，并有超 100% 音量的
+  `alimiter` 防削波；本次未改动。
+
+**未做**
+
+- 本地个人档案与导出：按用户要求不做。
+- 独立听视频页：按用户要求不做。
+- 插件/策略接口、设备票据 Ticket：按用户要求不做。
+
+**验证**
+
+- `flutter analyze --no-pub --no-fatal-infos`：0 error / 0 warning / 46 info。
+- BAS 解析器与时间轴用最小 Dart package config 跑通：模板、串行动画、
+  `ease-in-out`、百分比坐标、透明度插值均符合预期。
+- AI 评论规则纯 Dart 冒烟通过：高置信样本判为 fish，普通短评 0 分。
+- 未做真机验证：本机 `flutter test` 仍受 `nativeapi` / MSVC 限制；BAS 实际
+  渲染、自动测速、DoH、ColdStart 需安装 APK 后确认。
+
 ## 2026-12-06 UI 动效试点（fork-2.2.1.1）
 
 参照 Telegram Android 的手感动效做的最小范围试点，只动「按下反馈」和「页面转场」，

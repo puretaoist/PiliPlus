@@ -92,6 +92,10 @@ abstract final class SettingBoxKey {
       badCertificateCallback = 'badCertificateCallback',
       continuePlayingPart = 'continuePlayingPart',
       cdnSpeedTest = 'cdnSpeedTest',
+      autoCdn = 'autoCdn',
+      enableDoh = 'enableDoh',
+      hdFeed = 'hdFeed',
+      aiCommentFilter = 'aiCommentFilter',
       horizontalPreview = 'horizontalPreview',
       banWordForReply = 'banWordForReply',
       banWordForZone = 'banWordForZone',
@@ -268,7 +272,9 @@ abstract final class LocalCacheKey {
       blackMids = 'blackMids',
       danmakuFilterRules = 'danmakuFilterRules',
       mixinKey = 'mixinKey',
-      timeStamp = 'timeStamp';
+      timeStamp = 'timeStamp',
+      autoCdnSnapshot = 'autoCdnSnapshot',
+      coldStartData = 'coldStartData';
 }
 
 abstract final class VideoBoxKey {

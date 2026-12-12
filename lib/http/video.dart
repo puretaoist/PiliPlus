@@ -16,6 +16,7 @@ import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/common/video_report_context.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
+import 'package:PiliPlus/models/home/rcmd/interest_choose.dart';
 import 'package:PiliPlus/models/model_hot_video_item.dart';
 import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/models/pgc_lcf.dart';
@@ -37,6 +38,8 @@ import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/network/bili_app_profile.dart';
+import 'package:PiliPlus/utils/network/page_action_tracker.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -154,41 +157,45 @@ abstract final class VideoHttp {
   }
 
   // app 推荐接口的 idx 是续推游标（刷新传列表首条的 idx、加载更多传末条的 idx），不是页码
-  static Future<LoadingState<List<RcmdVideoItemAppModel>>> rcmdVideoListApp({
+  static Future<LoadingState<RcmdFeedResult>> rcmdVideoListApp({
     required int idx,
     required int flush,
     required bool pull,
+    BiliAppProfile profile = BiliAppProfile.hd,
+    int? interestId,
+    String? interestResult,
+    String? interestPosIds,
   }) async {
     final isCold = idx == 0;
-    final params = {
-      'build': 8430300,
+    final isHd = profile == BiliAppProfile.hd;
+    final params = <String, Object>{
       'c_locale': 'zh_CN',
       'channel': 'master',
       // column/qn/player_extra_content/video_mode 等对齐 bbspace 的实测参数：
       // column=4 会拉到质量偏差的内容池，qn=32 声明成 480P 也会影响服务端筛选
       'column': 2,
       'column_timestamp': 0,
-      'device': 'pad',
+      'device': isHd ? 'pad' : 'phone',
       'device_name': await _deviceName(),
       'device_type': 0,
       'disable_rcmd': 0,
       'flush': flush,
-      'fnval': 976,
+      'fnval': isHd ? 976 : 272,
       'fnver': 0,
-      'force_host': 2, //使用https
-      'fourk': 1,
+      'force_host': isHd ? 2 : 0, //使用https
+      'fourk': isHd ? 1 : 0,
       'guidance': 0,
       'https_url_req': 0,
       'idx': idx,
       'inline_danmu': 2,
       'inline_sound': 1,
-      'interest_id': 0,
+      'interest_id': interestId ?? 0,
+      'interest_result': ?interestResult,
+      'interest_pos_ids': ?interestPosIds,
       // 会话上下文：冷启动且已登录=2、未登录=1、非冷启动=0
       'login_event': isCold ? (Accounts.main.isLogin ? 2 : 1) : 0,
-      'mobi_app': 'android_hd',
       'network': 'wifi',
       'open_event': isCold ? 'cold' : 'hot',
-      'platform': 'android',
       'player_extra_content': '{"short_edge":"1080","long_edge":"1920"}',
       'player_net': 1,
       'pull': pull ? 'true' : 'false',
@@ -197,9 +204,9 @@ abstract final class VideoHttp {
       'recsys_mode': 0,
       's_locale': 'zh_CN',
       'splash_id': '',
-      'statistics': Constants.statisticsApp,
       'video_mode': 1,
       'voice_balance': 1,
+      ...profile.defaultParams,
     };
     final res = await Request().get(
       Api.recommendListApp,
@@ -211,19 +218,30 @@ abstract final class VideoHttp {
           'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
           'session_id': '11111111',
           'env': 'prod',
-          'app-key': 'android_hd',
-          'User-Agent': Constants.userAgent,
+          'app-key': profile.appKeyName,
+          'User-Agent': profile.userAgent,
           'x-bili-trace-id': Constants.traceId,
           'x-bili-aurora-eid': '',
           'x-bili-aurora-zone': '',
           'bili-http-engine': 'cronet',
         },
+        extra: {'biliProfile': profile},
       ),
     );
     if (res.data['code'] == 0) {
       final data = res.data['data'];
       final items = data is Map ? data['items'] : null;
+      final interestChoose = data is Map && data['interest_choose'] is Map
+          ? InterestChoose.fromJson(
+              (data['interest_choose'] as Map).cast<String, dynamic>(),
+            )
+          : null;
       if (items is! List || items.isEmpty) {
+        if (interestChoose != null) {
+          return Success(
+            RcmdFeedResult(items: const [], interestChoose: interestChoose),
+          );
+        }
         // code=0 但列表为空：多为服务端风控/参数问题，带上结构信息便于定位
         return Error('推荐列表为空（items=${items.runtimeType}）');
       }
@@ -244,7 +262,21 @@ abstract final class VideoHttp {
         // 单条脏数据/结构变化不应让首页崩溃，转成可见错误
         return Error('推荐解析异常: $e');
       }
-      return Success(list);
+      final toast = data is Map && data['toast'] is Map
+          ? (data['toast'] as Map)
+          : null;
+      return Success(
+        RcmdFeedResult(
+          items: list,
+          interestChoose: interestChoose,
+          toast: toast == null
+              ? null
+              : FeedToast(
+                  toast['has_toast'] == true,
+                  toast['toast_message'] as String? ?? '',
+                ),
+        ),
+      );
     } else {
       return Error(res.data['message']);
     }
@@ -631,6 +663,7 @@ abstract final class VideoHttp {
     return {
       'goto': goto,
       'id': id,
+        'action_id': PageActionTracker.instance.current,
       'reason_id': ?reasonId,
       'feedback_id': ?feedbackId,
       // 官方 app 会带上这些定位字段，缺了服务端可能无法准确归因到 UP/分区

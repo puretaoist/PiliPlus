@@ -458,6 +458,18 @@ abstract final class Pref {
   static bool get cdnSpeedTest =>
       _setting.get(SettingBoxKey.cdnSpeedTest, defaultValue: true);
 
+  static bool get autoCdn =>
+      _setting.get(SettingBoxKey.autoCdn, defaultValue: false);
+
+  static bool get enableDoh =>
+      _setting.get(SettingBoxKey.enableDoh, defaultValue: false);
+
+  static bool get hdFeed =>
+      _setting.get(SettingBoxKey.hdFeed, defaultValue: true);
+
+  static bool get aiCommentFilter =>
+      _setting.get(SettingBoxKey.aiCommentFilter, defaultValue: false);
+
   static bool get autoUpdate =>
       _setting.get(SettingBoxKey.autoUpdate, defaultValue: true);
 

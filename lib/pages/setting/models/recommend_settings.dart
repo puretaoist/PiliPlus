@@ -38,6 +38,20 @@ List<SettingsModel> get recommendSettings => [
     },
   ),
   SwitchModel(
+    title: '使用 HD 推荐池',
+    subtitle: '关闭后改用手机端 appkey / UA / build 请求，推荐池与 Pad 端不同',
+    leading: const Icon(Icons.tablet_android_outlined),
+    setKey: SettingBoxKey.hdFeed,
+    defaultVal: true,
+    onChanged: (_) {
+      try {
+        Get.find<RcmdController>()
+          ..lastRefreshAt = null
+          ..onReload();
+      } catch (_) {}
+    },
+  ),
+  SwitchModel(
     title: '显示上次看到位置提示',
     subtitle: '保留上次推荐时，在上次刷新位置显示提示',
     leading: const Icon(Icons.tips_and_updates_outlined),
