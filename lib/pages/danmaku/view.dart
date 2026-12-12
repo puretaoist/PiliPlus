@@ -195,6 +195,7 @@ class _PlDanmakuState extends State<PlDanmaku> {
                 scripts: _plDanmakuController.basDanmaku,
                 playerController: playerController,
                 size: widget.size,
+                enabled: !option.hideSpecial,
               ),
             ),
           ],

@@ -2,6 +2,48 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-12 BAS 渲染修复与推荐身份（fork-2.2.3）
+
+**高级弹幕（BAS / mode 9）**
+
+- 现象：播放带 BAS 的视频时，画面被一层几乎不透明的灰色/白色画布盖住，
+  动画停在第一帧。
+- 根因：`BasOverlay` 把播放器的 `position`（秒）直接当成毫秒，与脚本的
+  `startTimeMs/durationMs` 比较。`progress=0`、`duration=114514s` 这类
+  全屏背景脚本被判定为“永远激活”，且传给绘制器的时间恒为几毫秒。
+- 修复 `lib/utils/bas/bas_overlay.dart`：改用播放器
+  `positionInMilliseconds` + `Ticker` 外推，暂停时同步基准、seek 后自动
+  重置；同屏最多 4 个脚本，关闭“高级”屏蔽后不再启动时钟。
+- 重写 `lib/utils/bas/bas_painter.dart`：
+  - 绘制顺序按 `zIndex` 排序，再按 `parent` 建树，父先子后，alpha 沿父链相乘；
+  - 变换按 `translate → rotateX/Y/Z → scale → anchor` 组合，并按 Kotlin
+    `BasScenePainter` 的透视公式投影；
+  - `path` 支持 `viewBox` 缩放/居中/裁剪、容器百分比 `width/height`、
+    填充色/透明度、`borderWidth/borderColor/borderAlpha`；
+  - SVG path 补齐 `M/L/H/V/C/S/Q/T/A/Z` 大小写、隐式重复命令、`S/T` 反射
+    控制点和完整圆弧 `A`；
+  - 文本支持 `bold/fontFamily/strokeWidth/strokeColor/textShadow`，按内容、
+    字号和量化透明度缓存排版；
+  - button 支持圆角、填充和文字偏移。
+- `lib/pages/danmaku/view.dart`：`BasOverlay` 跟随弹幕设置里的“高级”屏蔽项。
+
+**首页推荐身份**
+
+- 登录态 access_key 绑定 HD appkey（`114c...`），用手机 App appkey
+  （`4297...`）签名会被服务端当成未登录，首页只剩通用推荐。
+- `RcmdController` 在登录状态固定使用 HD 身份，App 身份仅对未登录请求生效；
+  设置页文案同步说明。`login_event` 改用推荐账号的登录态判断。
+- README 顶部补充 fork 修改摘要。
+
+**验证**
+
+- `flutter analyze --no-pub --no-fatal-infos`：0 error / 0 warning。
+- 真实 BAS 样本 `BV1p34y1h7f5`（cid 715909919，50 条 mode 9）纯 Dart 冒烟：
+  50 条全部解析成功；`back1` 的 `duration=114514000ms`；帧脚本 105 个元素
+  在 `t=10000ms` 全部激活、`t=13000ms` 全部结束，不再永久常驻。
+- 未做真机验证：本机 `flutter test` 仍受 `nativeapi` / MSVC 限制，BAS 实际
+  画面、暂停/拖动和普通弹幕共存需安装 APK 后确认。
+
 ## 2026-12-12 功能批次（fork-2.2.2）
 
 参考 bbspace / bdFun / BiliPai 的实现，补齐一批不影响既有上报链路的独立功能。
