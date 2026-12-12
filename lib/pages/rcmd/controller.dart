@@ -1,5 +1,6 @@
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/home/rcmd/interest_choose.dart';
@@ -8,6 +9,7 @@ import 'package:PiliPlus/pages/common/common_controller.dart'
     show RefreshImplMixin;
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/pages/rcmd/interest_sheet.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/network/bili_app_profile.dart';
@@ -113,17 +115,28 @@ class RcmdController extends CommonListController with RefreshImplMixin {
   }
 
   @override
-  Future<LoadingState> customGetData() {
-    // PiliPlus 的登录 access_key 绑定 HD appkey（114c...），不能用于手机端
-    // appkey（4297...）。因此开着 HD 推荐池时保持登录态；切到 App 身份时
-    // 由 VideoHttp 改走匿名请求（见 rcmdVideoListApp 的 account 覆盖）。
+  Future<LoadingState> customGetData() async {
+    // PiliPlus 的登录 access_key 绑定 HD appkey（114c...）。App 推荐池用
+    // 手机端参数，但仍用 HD appkey 验签；只有未登录时才走纯匿名 App 身份。
+    var profile = BiliAppProfile.hd;
+    if (!Pref.hdFeed) {
+      final loggedIn = Accounts.get(AccountType.recommend).isLogin;
+      if (!loggedIn) {
+        profile = BiliAppProfile.app;
+      } else if (await VideoHttp.appProfileAuthValid()) {
+        profile = BiliAppProfile.appAuth;
+      } else {
+        // 验签失败时宁可留在 HD 保留个性化，也不静默降级成匿名。
+        DiagLog.once('rcmd.appAuth.hdFallback', 'App 身份验签失败，本次使用 HD 推荐池');
+      }
+    }
     return switch (rcmdSource) {
       // app 接口靠 idx/flush/pull 续推，重排后必须用缓存的原始极值
       RcmdSource.app => VideoHttp.rcmdVideoListApp(
         idx: _cursor(first: _isRefresh),
         flush: _trigger.flush,
         pull: _trigger.pull,
-        profile: Pref.hdFeed ? BiliAppProfile.hd : BiliAppProfile.app,
+        profile: profile,
         interestId: _interestId,
         interestResult: _interestResult,
         interestPosIds: _interestPosIds,

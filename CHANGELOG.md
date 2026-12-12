@@ -13,8 +13,10 @@
   失败结果缓存 30s，全部失败回退系统 DNS 并记 `doh.fallback`。
 - 修正「使用 HD 推荐池」开关在登录态下无效的问题：之前
   `Pref.hdFeed || recommendLoggedIn` 会强制 HD。现在开启走 HD（登录后
-  个性化），关闭走手机端匿名身份（HD access_key 不能用于手机 appkey），
-  切换后立即重载首页。
+  个性化），关闭走手机端推荐参数但继续用 HD appkey 验签，同样保留账号
+  个性化；只有未登录时才是纯匿名 App 身份。切换后立即重载首页。
+- 首次使用 App 推荐池会先请求 `/x/v2/account/myinfo` 确认 mid；验签失败
+  回退 HD 并记 `rcmd.appAuth.fail`，避免 feed/index 静默返回匿名内容。
 - DoH 与系统代理开关补 `needReboot`，切换后提示「重启生效」；保存代理
   host/port 也提示重启，与上游需要重启的选项保持一致。
 - 验证：`flutter analyze --no-pub --no-fatal-infos` 0 error / 0 warning；

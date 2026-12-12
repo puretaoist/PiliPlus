@@ -1,9 +1,17 @@
 import 'package:PiliPlus/common/constants.dart';
 
+const _appUserAgent =
+    'Mozilla/5.0 BiliDroid/8.62.0 (bbcallen@gmail.com) os/android '
+    'model/android mobi_app/android build/8620300 channel/master '
+    'innerVer/8620300 osVer/15 network/2';
+const _appStatistics =
+    '{"appId":1,"platform":3,"version":"8.62.0","abtest":""}';
+
 /// RESTful 请求使用的 App 身份。
 ///
-/// appkey/appsec、mobi_app、build、statistics 必须成套出现；混用会被服务端
-/// 当成异常客户端，表现为推荐池变化或签名校验失败。
+/// 一般情况下 appkey/appsec、mobi_app、build、statistics 必须成套出现；
+/// [appAuth] 是唯一例外：登录 access_key 只能用 HD appkey 验签，但推荐
+/// 参数仍保持手机端，否则切到 App 推荐池就只剩匿名内容。
 enum BiliAppProfile {
   app(
     appKey: '1d8b6e7d45233436',
@@ -11,11 +19,25 @@ enum BiliAppProfile {
     appKeyName: 'android64',
     build: '8620300',
     mobiApp: 'android',
-    statistics: '{"appId":1,"platform":3,"version":"8.62.0","abtest":""}',
-    userAgent:
-        'Mozilla/5.0 BiliDroid/8.62.0 (bbcallen@gmail.com) os/android '
-        'model/android mobi_app/android build/8620300 channel/master '
-        'innerVer/8620300 osVer/15 network/2',
+    statistics: _appStatistics,
+    userAgent: _appUserAgent,
+  ),
+
+  /// 手机端推荐参数 + HD appkey 验签。
+  ///
+  /// PiliPlus 的登录 access_key 只能在 HD appkey（114c...）下验签，但推荐池
+  /// 由 mobi_app/build/device/fnval 等参数决定。这样既保留账号登录态，
+  /// 又能拿到手机端推荐池，而不是退回匿名。
+  appAuth(
+    appKey: Constants.appKey,
+    appSec: Constants.appSec,
+    // 头里的 app-key 与验签用的 HD appkey 保持一致，避免服务端把登录态
+    // 当成异常客户端；推荐池仍由下面的手机端参数决定。
+    appKeyName: 'android_hd',
+    build: '8620300',
+    mobiApp: 'android',
+    statistics: _appStatistics,
+    userAgent: _appUserAgent,
   ),
   hd(
     appKey: Constants.appKey,

@@ -40,8 +40,8 @@ List<SettingsModel> get recommendSettings => [
   SwitchModel(
     title: '使用 HD 推荐池',
     subtitle:
-        '开启时用 HD 身份（登录后个性化）；关闭后改用手机端匿名身份'
-        '（HD 登录凭证不能用于手机 appkey）',
+        '开启时用 HD 推荐池；关闭后改用手机端推荐参数，仍保留账号登录与'
+        '个性化（用 HD appkey 验签）',
     leading: const Icon(Icons.tablet_android_outlined),
     setKey: SettingBoxKey.hdFeed,
     defaultVal: true,

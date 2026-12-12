@@ -110,6 +110,12 @@
     更新检查同时 `badResponse`/`connectionError`，看起来像"整个 App 连不上网"。
     现在 `resolve()` 只处理 `_mediaSuffixes` 里的媒体域名，其余直接走系统 DNS；
     新增域名前先确认它只承载视频/CDN，别把 API 域名加进去。
+15. **App/HD 推荐池切换不能用手机 appkey 签 HD token**（2026-12-12 踩到）：
+    `access_key` 绑定 HD appkey（114c...），换成手机 appkey（4297...）签名时
+    `feed/index` 不会报错，只会静默返回匿名内容 —— 看起来"切换生效了"，
+    实际账号个性化已经丢了。正确做法是 `BiliAppProfile.appAuth`：手机端
+    build/mobi_app/UA + HD appkey 验签，并在首次切换时用
+    `/x/v2/account/myinfo` 确认 `mid`；验签失败回退 HD，不能降级成匿名。
 
 ## 上报参数的权威来源（勿凭记忆修改）
 

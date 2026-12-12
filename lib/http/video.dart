@@ -58,6 +58,9 @@ abstract final class VideoHttp {
   static bool enableFilter = zoneRegExp.pattern.isNotEmpty;
 
   static String? _deviceModel;
+  static bool? _appAuthValid;
+  static DateTime _appAuthCheckedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   // 官方 app 会带上真实机型，这里同样带上（取不到就退回 android）
   static Future<String> _deviceName() async {
     if (_deviceModel != null) return _deviceModel!;
@@ -69,6 +72,44 @@ abstract final class VideoHttp {
       _deviceModel = 'android';
     }
     return _deviceModel!;
+  }
+
+  /// 校验「手机端参数 + HD appkey」能否识别登录态。
+  ///
+  /// feed/index 对失效 access_key 不报错，而是静默返回匿名内容；这里用
+  /// `/x/v2/account/myinfo` 明确确认 mid，失败就回退 HD，避免用户以为
+  /// 自己在看 App 推荐池，实际却是匿名。
+  static Future<bool> appProfileAuthValid() async {
+    final account = Accounts.get(AccountType.recommend);
+    if (!account.isLogin) return false;
+    if (_appAuthValid != null &&
+        DateTime.now().difference(_appAuthCheckedAt) <
+            const Duration(minutes: 5)) {
+      return _appAuthValid!;
+    }
+    const profile = BiliAppProfile.appAuth;
+    final res = await Request().get(
+      '${HttpString.appBaseUrl}/x/v2/account/myinfo',
+      queryParameters: profile.defaultParams,
+      options: Options(
+        headers: profile.headers,
+        extra: {'account': account, 'biliProfile': profile},
+      ),
+    );
+    final data = res.data;
+    final body = data is Map ? data['data'] : null;
+    final mid = body is Map ? body['mid'] : null;
+    final ok = data is Map && data['code'] == 0 && mid is num && mid > 0;
+    _appAuthValid = ok;
+    _appAuthCheckedAt = DateTime.now();
+    if (!ok) {
+      DiagLog.log(
+        'rcmd.appAuth.fail',
+        'App 推荐身份验签失败，回退 HD: '
+            '${data is Map ? '${data['code']} ${data['message']}' : data.runtimeType}',
+      );
+    }
+    return ok;
   }
 
   // 首页推荐视频
@@ -168,9 +209,11 @@ abstract final class VideoHttp {
   }) async {
     final isCold = idx == 0;
     final isHd = profile == BiliAppProfile.hd;
-    // HD 的 access_key 不能用于手机端 appkey；切到 App 身份时强制匿名，
-    // 否则服务端会把请求当成未登录，开关也就失去意义。
-    final useLogin = isHd && Accounts.get(AccountType.recommend).isLogin;
+    // 手机端参数 + HD appkey 验签：access_key 只有在 HD appkey 下才有效。
+    // 仅真正的未登录 App 模式才强制匿名。
+    final isAnonymousApp = profile == BiliAppProfile.app;
+    final useLogin =
+        !isAnonymousApp && Accounts.get(AccountType.recommend).isLogin;
     final params = <String, Object>{
       'c_locale': 'zh_CN',
       'channel': 'master',
@@ -216,9 +259,9 @@ abstract final class VideoHttp {
       queryParameters: params,
       options: Options(
         headers: {
-          'buvid': isHd
-              ? Accounts.get(.recommend).buvid
-              : AnonymousAccount().buvid,
+          'buvid': isAnonymousApp
+              ? AnonymousAccount().buvid
+              : Accounts.get(.recommend).buvid,
           'fp_local': '1111111111111111111111111111111111111111111111111111111111111111',
           'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
           'session_id': '11111111',
@@ -232,7 +275,7 @@ abstract final class VideoHttp {
         },
         extra: {
           'biliProfile': profile,
-          if (!isHd) 'account': AnonymousAccount(),
+          if (isAnonymousApp) 'account': AnonymousAccount(),
         },
       ),
     );
