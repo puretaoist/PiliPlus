@@ -2,6 +2,50 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-12 BAS 锁相时钟、specialDms 与按钮跳转（fork-2.2.4）
+
+**BAS 播放时钟**
+
+- 新增 `lib/utils/bas/bas_clock.dart`，移植 bbspace/Hermes 的
+  `PlaybackClock`：20ms 死区、500ms 大相位、2s 吸附、4%/12.5% 追赶，
+  暂停冻结，支持倍速和 seek。
+- `BasOverlay` 改用该时钟驱动，不再直接用播放器粗粒度位置外推；暂停、
+  拖动、2x 倍速下时间连续。同屏脚本先收集全部活动项，再按开始时间排序，
+  避免窗口追加顺序导致新脚本被提前截断。
+
+**specialDms 加载**
+
+- 新增 `lib/utils/bas/bas_special_index.dart`：只扫描 protobuf 的
+  offset/时间/mode，不下载内容字段；读到 progress/mode 后直接跳到条目末尾，
+  减少 Range 请求。
+- 新增 `lib/utils/bas/bas_special.dart`：请求
+  `/x/v2/dm/web/view?type=1&oid=cid&pid=aid`，解析 `specialDms`，按窗口
+  6 秒前瞻、4 并发加载 mode 9；`http://` CDN 地址统一升级为 `https://`；
+  单文件上限 48MB、最多 24 个文件/2 万条，内容条目上限 128KB。
+- `PlDanmakuController` 在首次 gRPC 弹幕成功后启动索引，播放中按 1 秒
+  节流追加窗口结果，按弹幕 id 去重，最多保留 500 条；仅记录失败日志。
+
+**BAS 交互**
+
+- `BasPainter` 缓存每帧屏幕矩阵，新增 `targetAt` 反投影命中 button。
+- `BasOverlay` 用 `Listener` 接收指针，移动超过 12px 视为拖动不触发；
+  命中 `seek`/`av`/`bangumi` target 后执行跳转。
+- `PlPlayerController.consumeBasTap` 让播放器忽略本次单击，避免点 BAS 按钮
+  同时切换控制栏；控制栏已显示时不消费，保留原来的收起重播手势。
+
+**验证**
+
+- `flutter analyze --no-pub --no-fatal-infos`：0 error / 0 warning。
+- 本地 BAS 样本（16.5MB，50 条）：索引 50 条、protobuf 50 条，
+  `mismatches=0`，最大时长 114514000ms。
+- 真实网络 `BV1ZxtSzdEPn`（cid 31632460342，aid 115011036974919）：
+  `specialDms=1`，文件 16550006 字节，索引 34 条 mode 9，34 条全部解析成功；
+  首条 `start=3000ms duration=9065ms elements=270`。
+- 纯 Dart 锁相时钟模拟：`maxStep=17.334ms`、暂停冻结、2x seek 1 秒前进
+  2000ms。
+- 未做真机验证：本机 `flutter test` 受 `nativeapi` / MSVC 限制；BAS 实际
+  画面、按钮点击、与普通弹幕共存仍需安装 APK 后确认。
+
 ## 2026-12-12 BAS 渲染修复与推荐身份（fork-2.2.3）
 
 **高级弹幕（BAS / mode 9）**

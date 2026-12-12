@@ -125,6 +125,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   final RxBool showControls = false.obs;
 
+  /// BAS 按钮命中后，播放器应忽略本次单击（避免同时切换控制栏）。
+  bool consumeBasTap = false;
+
   final RxBool showBrightnessStatus = false.obs;
 
   final RxBool longPressStatus = false.obs;
@@ -178,6 +181,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // final Durations durations;
 
   String get bvid => _bvid!;
+  int? get aid => _aid;
 
   /// 视频播放速度
   double get playbackSpeed => _playbackSpeed.value;

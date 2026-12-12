@@ -1,7 +1,11 @@
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
+import 'package:PiliPlus/http/search.dart';
+import 'package:PiliPlus/utils/bas/bas_clock.dart';
 import 'package:PiliPlus/utils/bas/bas_models.dart';
 import 'package:PiliPlus/utils/bas/bas_painter.dart';
 import 'package:PiliPlus/utils/bas/bas_timeline.dart';
+import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:material_ui/material_ui.dart';
 
@@ -32,9 +36,13 @@ class _BasOverlayState extends State<BasOverlay>
   final Map<int, BasTimeline> _cache = {};
   final ValueNotifier<int> _clock = ValueNotifier(0);
   late final Ticker _ticker;
-  int _lastBase = -1;
-  int _baseMs = 0;
-  int _baseTickMs = 0;
+  late final BasPlaybackClock _clockModel;
+  int _lastTickUs = 0;
+  int _lastMediaUs = -1;
+  int? _pointer;
+  Offset? _downPosition;
+  bool _moved = false;
+  _BasMultiPainter? _lastPainter;
 
   BasTimeline _timeline(BasDanmaku script) =>
       _cache.putIfAbsent(script.id, () => BasTimeline(script.program));
@@ -42,6 +50,7 @@ class _BasOverlayState extends State<BasOverlay>
   @override
   void initState() {
     super.initState();
+    _clockModel = BasPlaybackClock(nowUs: 0);
     _clock.value = widget.playerController.positionInMilliseconds;
     _ticker = createTicker(_onTick);
     if (widget.enabled) _ticker.start();
@@ -49,21 +58,26 @@ class _BasOverlayState extends State<BasOverlay>
 
   void _onTick(Duration elapsed) {
     if (!widget.enabled || widget.scripts.isEmpty) return;
-    final tick = elapsed.inMilliseconds;
-    final base = widget.playerController.positionInMilliseconds;
+    final nowUs = elapsed.inMicroseconds;
+    final mediaUs = widget.playerController.positionInMilliseconds * 1000;
     final playing = widget.playerController.playerStatus.isPlaying;
-    if (!playing) {
-      _lastBase = base;
-      if (_clock.value != base) _clock.value = base;
-      return;
+    if (nowUs < _lastTickUs) {
+      _clockModel.seek(nowUs: nowUs, positionUs: mediaUs);
     }
-    if (base != _lastBase) {
-      _lastBase = base;
-      _baseMs = base;
-      _baseTickMs = tick;
+    _lastTickUs = nowUs;
+    if ((!playing && mediaUs != _lastMediaUs) ||
+        (mediaUs - _clockModel.positionUs(nowUs)).abs() > 2000000) {
+      _clockModel.seek(nowUs: nowUs, positionUs: mediaUs);
     }
-    final now = _baseMs + (tick - _baseTickMs);
-    if (now != _clock.value) _clock.value = now;
+    _clockModel.update(
+      nowUs: nowUs,
+      mediaUs: mediaUs,
+      playing: playing,
+      speed: widget.playerController.playbackSpeed,
+    );
+    _lastMediaUs = mediaUs;
+    final nowMs = _clockModel.frame(nowUs) ~/ 1000;
+    if (nowMs != _clock.value) _clock.value = nowMs;
   }
 
   @override
@@ -91,14 +105,25 @@ class _BasOverlayState extends State<BasOverlay>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled) return const SizedBox.shrink();
-    return IgnorePointer(
+    if (!widget.enabled) {
+      _lastPainter = null;
+      return const SizedBox.shrink();
+    }
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onPointerDown,
+      onPointerMove: _onPointerMove,
+      onPointerUp: _onPointerUp,
+      onPointerCancel: _onPointerCancel,
       child: ClipRect(
         child: ValueListenableBuilder<int>(
           valueListenable: _clock,
           builder: (context, time, _) {
             final scripts = widget.scripts;
-            if (scripts.isEmpty) return const SizedBox.shrink();
+            if (scripts.isEmpty) {
+              _lastPainter = null;
+              return const SizedBox.shrink();
+            }
             final active =
                 <({BasTimeline timeline, int start, double fontScale})>[];
             for (final script in scripts) {
@@ -109,21 +134,101 @@ class _BasOverlayState extends State<BasOverlay>
                 start: script.startTimeMs,
                 fontScale: script.fontScale,
               ));
-              if (active.length >= 4) break;
             }
-            if (active.isEmpty) return const SizedBox.shrink();
+            if (active.isEmpty) {
+              _lastPainter = null;
+              return const SizedBox.shrink();
+            }
+            active.sort((a, b) => a.start.compareTo(b.start));
+            if (active.length > 4) active.removeRange(4, active.length);
+            final painter = _BasMultiPainter(
+              timelines: active,
+              timeMs: time,
+              stageSize: widget.size,
+            );
+            _lastPainter = painter;
             return CustomPaint(
               size: widget.size,
-              painter: _BasMultiPainter(
-                timelines: active,
-                timeMs: time,
-                stageSize: widget.size,
-              ),
+              painter: painter,
             );
           },
         ),
       ),
     );
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (_pointer != null) return;
+    _pointer = event.pointer;
+    _downPosition = event.localPosition;
+    _moved = false;
+    final controller = widget.playerController;
+    controller.consumeBasTap =
+        controller.enableShowDanmaku.value &&
+        !controller.showControls.value &&
+        _lastPainter?.targetAt(event.localPosition) != null;
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    final down = _downPosition;
+    if (event.pointer != _pointer || down == null) return;
+    if ((event.localPosition - down).distance > 12) _moved = true;
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.pointer != _pointer) return;
+    final moved = _moved;
+    _pointer = null;
+    _downPosition = null;
+    if (moved || !widget.playerController.enableShowDanmaku.value) {
+      widget.playerController.consumeBasTap = false;
+      return;
+    }
+    final target = _lastPainter?.targetAt(event.localPosition);
+    if (target == null) {
+      widget.playerController.consumeBasTap = false;
+      return;
+    }
+    _handleTarget(target);
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    _downPosition = null;
+    widget.playerController.consumeBasTap = false;
+  }
+
+  Future<void> _handleTarget(BasTarget target) async {
+    switch (target) {
+      case BasSeekTarget(:final timeMs):
+        await widget.playerController.seekTo(
+          Duration(milliseconds: timeMs),
+        );
+      case BasVideoTarget(:final aid, :final bvid, :final page, :final timeMs):
+        final resolved = bvid?.isNotEmpty == true
+            ? bvid
+            : (aid != null ? IdUtils.av2bv(aid) : null);
+        if (resolved == null) return;
+        final part = await SearchHttp.ab2cWithDimension(
+          bvid: resolved,
+          part: page,
+        );
+        if (part == null) return;
+        await PageUtils.toVideoPage(
+          bvid: resolved,
+          cid: part.cid,
+          progress: timeMs,
+          dimension: part.dimension,
+        );
+      case BasBangumiTarget(:final seasonId, :final episodeId, :final timeMs):
+        final uri = episodeId != null
+            ? 'ep$episodeId'
+            : (seasonId != null ? 'ss$seasonId' : null);
+        if (uri != null) {
+          PageUtils.viewPgcFromUri(uri, progress: timeMs);
+        }
+    }
   }
 }
 
@@ -137,17 +242,29 @@ class _BasMultiPainter extends CustomPainter {
   final List<({BasTimeline timeline, int start, double fontScale})> timelines;
   final int timeMs;
   final Size stageSize;
+  final List<BasPainter> _painters = [];
 
   @override
   void paint(Canvas canvas, Size size) {
+    _painters.clear();
     for (final item in timelines) {
-      BasPainter(
+      final painter = BasPainter(
         timeline: item.timeline,
         timeMs: timeMs - item.start,
         stageSize: stageSize,
         fontScale: item.fontScale,
-      ).paint(canvas, size);
+      );
+      _painters.add(painter);
+      painter.paint(canvas, size);
     }
+  }
+
+  BasTarget? targetAt(Offset point) {
+    for (final painter in _painters.reversed) {
+      final target = painter.targetAt(point);
+      if (target != null) return target;
+    }
+    return null;
   }
 
   @override

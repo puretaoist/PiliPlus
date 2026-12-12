@@ -419,6 +419,8 @@ abstract final class Api {
   static const String onlineTotal = '/x/player/online/total';
 
   // static const String webDanmaku = '/x/v2/dm/web/seg.so';
+  // 弹幕元数据（含 specialDms 地址）
+  static const String dmWebView = '/x/v2/dm/web/view';
 
   // 发送视频弹幕
   //https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/danmaku/action.md

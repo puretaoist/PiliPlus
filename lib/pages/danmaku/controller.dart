@@ -9,6 +9,7 @@ import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/bas/bas_models.dart';
 import 'package:PiliPlus/utils/bas/bas_parser.dart';
+import 'package:PiliPlus/utils/bas/bas_special.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
@@ -30,6 +31,13 @@ class PlDanmakuController {
 
   final Map<int, List<DanmakuElem>> _dmSegMap = HashMap();
   final List<BasDanmaku> _basDanmaku = [];
+  final Set<int> _basIds = HashSet();
+  late final BasSpecialDanmaku? _specialDanmaku = _isFileSource
+      ? null
+      : BasSpecialDanmaku(cid: _cid, aid: _plPlayerController.aid);
+  int _lastSpecialCheckMs = 0;
+  int _lastSpecialPositionMs = -100000;
+  bool _disposed = false;
   // 已请求的段落标记
   late final Set<int> _requestedSeg = HashSet();
 
@@ -38,6 +46,9 @@ class PlDanmakuController {
   void dispose() {
     _dmSegMap.clear();
     _basDanmaku.clear();
+    _basIds.clear();
+    _disposed = true;
+    _specialDanmaku?.dispose();
     _requestedSeg.clear();
   }
 
@@ -59,6 +70,7 @@ class PlDanmakuController {
         _plPlayerController.dmState.add(_cid);
       }
       handleDanmaku(response.elems);
+      _specialDanmaku?.startIndex();
     } else {
       _requestedSeg.remove(segmentIndex);
     }
@@ -95,6 +107,7 @@ class PlDanmakuController {
         if (_basDanmaku.length >= 200) continue;
         try {
           final program = BasScriptParser.parse(element.content);
+          if (!_basIds.add(element.id.toInt())) continue;
           _basDanmaku.add(
             BasDanmaku(
               id: element.id.toInt(),
@@ -119,6 +132,7 @@ class PlDanmakuController {
   }
 
   List<DanmakuElem>? getCurrentDanmaku(int progress) {
+    _touchSpecialDanmaku(progress);
     if (_isFileSource) {
       initFileDmIfNeeded();
     } else {
@@ -129,6 +143,26 @@ class PlDanmakuController {
       }
     }
     return _dmSegMap[progress ~/ 100];
+  }
+
+  void _touchSpecialDanmaku(int progress) {
+    final special = _specialDanmaku;
+    if (special == null || _disposed) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastSpecialCheckMs < 1000 &&
+        (progress - _lastSpecialPositionMs).abs() < 1500) {
+      return;
+    }
+    _lastSpecialCheckMs = now;
+    _lastSpecialPositionMs = progress;
+    special.loadWindow(progress).then((items) {
+      if (_disposed || items.isEmpty) return;
+      for (final item in items) {
+        if (!_basIds.add(item.id)) continue;
+        if (_basDanmaku.length >= 500) break;
+        _basDanmaku.add(item);
+      }
+    });
   }
 
   bool _fileDmLoaded = false;

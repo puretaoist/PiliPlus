@@ -144,6 +144,7 @@ class BasPainter extends CustomPainter {
   final double fontScale;
 
   late List<Matrix4?> _worlds;
+  late List<Matrix4?> _screens;
   late List<double> _alphas;
   late List<bool> _alphaReady;
 
@@ -157,6 +158,7 @@ class BasPainter extends CustomPainter {
     );
     final states = timeline.states;
     _worlds = List<Matrix4?>.filled(states.length, null);
+    _screens = List<Matrix4?>.filled(states.length, null);
     _alphas = List<double>.filled(states.length, 0);
     _alphaReady = List<bool>.filled(states.length, false);
     for (var i = 0; i < states.length; i++) {
@@ -169,14 +171,43 @@ class BasPainter extends CustomPainter {
       if (!state.visible) continue;
       final alpha = _alphas[index];
       if (alpha <= 0.002) continue;
+      final world = _worlds[index] ??= _worldOf(index);
+      final screen = _screens[index] ??= Matrix4.fromFloat64List(
+        _screenMatrix(world, size),
+      );
       _paintState(
         canvas,
         index,
-        _worlds[index] ??= _worldOf(index),
+        screen,
         alpha,
-        size,
       );
     }
+  }
+
+  /// 返回当前帧指定位置命中的 BAS button target。
+  BasTarget? targetAt(Offset point) {
+    if (_screens.isEmpty) return null;
+    for (final index in _drawOrder().reversed) {
+      final state = timeline.states[index];
+      final target = state.element.target;
+      if (target == null || state.element.type != BasElementType.button) {
+        continue;
+      }
+      if (!state.visible || _alphas[index] <= 0.002) continue;
+      final screen = _screens[index];
+      if (screen == null) continue;
+      final inverse = Matrix4.copy(screen);
+      if (inverse.invert() == 0) continue;
+      final m = inverse.storage;
+      final w = m[3] * point.dx + m[7] * point.dy + m[15];
+      if (w.abs() < 1e-6) continue;
+      final x = (m[0] * point.dx + m[4] * point.dy + m[12]) / w;
+      final y = (m[1] * point.dx + m[5] * point.dy + m[13]) / w;
+      if (x >= 0 && y >= 0 && x <= state.width && y <= state.height) {
+        return target;
+      }
+    }
+    return null;
   }
 
   void _measure(
@@ -364,14 +395,13 @@ class BasPainter extends CustomPainter {
   void _paintState(
     Canvas canvas,
     int index,
-    Matrix4 world,
+    Matrix4 screen,
     double alpha,
-    Size size,
   ) {
     final state = timeline.states[index];
     final element = state.element;
     canvas.save();
-    canvas.transform(_screenMatrix(world, size));
+    canvas.transform(screen.storage);
     switch (element.type) {
       case BasElementType.text:
         final fontSize = math.max(
