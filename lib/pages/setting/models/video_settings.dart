@@ -90,8 +90,8 @@ List<SettingsModel> get videoSettings => [
   const SwitchModel(
     title: 'DoH 域名解析',
     subtitle:
-        '仅用于视频/CDN 域名，优先 B 站 HTTPDNS，失败回退系统 DNS；'
-        'HTTP/2 关闭时生效，开启后需重启',
+        '仅用于下载与 CDN 测速，不接管首页/动态/gRPC 等接口连接；'
+        '优先 B 站 HTTPDNS，失败回退系统 DNS，开启后需重启',
     leading: Icon(Icons.dns_outlined),
     setKey: SettingBoxKey.enableDoh,
     defaultVal: false,

@@ -87,29 +87,37 @@ abstract final class VideoHttp {
             const Duration(minutes: 5)) {
       return _appAuthValid!;
     }
-    const profile = BiliAppProfile.appAuth;
-    final res = await Request().get(
-      '${HttpString.appBaseUrl}/x/v2/account/myinfo',
-      queryParameters: profile.defaultParams,
-      options: Options(
-        headers: profile.headers,
-        extra: {'account': account, 'biliProfile': profile},
-      ),
-    );
-    final data = res.data;
-    final body = data is Map ? data['data'] : null;
-    final mid = body is Map ? body['mid'] : null;
-    final ok = data is Map && data['code'] == 0 && mid is num && mid > 0;
-    _appAuthValid = ok;
-    _appAuthCheckedAt = DateTime.now();
-    if (!ok) {
-      DiagLog.log(
-        'rcmd.appAuth.fail',
-        'App 推荐身份验签失败，回退 HD: '
-            '${data is Map ? '${data['code']} ${data['message']}' : data.runtimeType}',
+    try {
+      const profile = BiliAppProfile.appAuth;
+      final res = await Request().get(
+        '${HttpString.appBaseUrl}/x/v2/account/myinfo',
+        queryParameters: profile.defaultParams,
+        options: Options(
+          headers: profile.headers,
+          extra: {'account': account, 'biliProfile': profile},
+        ),
       );
+      final data = res.data;
+      final body = data is Map ? data['data'] : null;
+      final mid = body is Map ? body['mid'] : null;
+      final ok = data is Map && data['code'] == 0 && mid is num && mid > 0;
+      _appAuthValid = ok;
+      _appAuthCheckedAt = DateTime.now();
+      if (!ok) {
+        DiagLog.log(
+          'rcmd.appAuth.fail',
+          'App 推荐身份验签失败，回退 HD: '
+              '${data is Map ? '${data['code']} ${data['message']}' : data.runtimeType}',
+        );
+      }
+      return ok;
+    } catch (e) {
+      // 网络/解析异常时不要冒泡到首页；本次先回退 HD，5 分钟后再试。
+      _appAuthValid = false;
+      _appAuthCheckedAt = DateTime.now();
+      DiagLog.log('rcmd.appAuth.fail', 'App 推荐身份校验异常，回退 HD: $e');
+      return false;
     }
-    return ok;
   }
 
   // 首页推荐视频

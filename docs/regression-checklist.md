@@ -110,6 +110,10 @@
     更新检查同时 `badResponse`/`connectionError`，看起来像"整个 App 连不上网"。
     现在 `resolve()` 只处理 `_mediaSuffixes` 里的媒体域名，其余直接走系统 DNS；
     新增域名前先确认它只承载视频/CDN，别把 API 域名加进去。
+    更彻底的做法是别把 `connectionFactory` 挂到共享的 `Request.dio`：现在只有
+    下载客户端和 CDN 测速启用 DoH，接口连接完全不受它影响。排查"开 DoH 就
+    连不上服务器"时，先确认 `init.dart` 没有把 `DohResolver.connect` 装回
+    全局客户端。
 15. **App/HD 推荐池切换不能用手机 appkey 签 HD token**（2026-12-12 踩到）：
     `access_key` 绑定 HD appkey（114c...），换成手机 appkey（4297...）签名时
     `feed/index` 不会报错，只会静默返回匿名内容 —— 看起来"切换生效了"，

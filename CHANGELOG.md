@@ -11,6 +11,9 @@
 - 现在 DoH 只解析视频/CDN 域名（`bilivideo.*`、`akamaized.net`、`szbdyd.com`
   等），API、gRPC、GitHub 一律走系统 DNS；单个地址连接超时 2s、总预算 4s，
   失败结果缓存 30s，全部失败回退系统 DNS 并记 `doh.fallback`。
+- 进一步把 DoH 从共享 `HttpClient` 上摘掉：`Request.dio` / `http11Dio` 不再
+  安装 `connectionFactory`，只有下载客户端和 CDN 测速使用 DoH。即使域名
+  判断出错，也不可能再影响首页、动态、gRPC 或更新检查。
 - 修正「使用 HD 推荐池」开关在登录态下无效的问题：之前
   `Pref.hdFeed || recommendLoggedIn` 会强制 HD。现在开启走 HD（登录后
   个性化），关闭走手机端推荐参数但继续用 HD appkey 验签，同样保留账号

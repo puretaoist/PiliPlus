@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:PiliPlus/http/video.dart';
@@ -6,11 +7,13 @@ import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/utils/network/cdn_route.dart';
+import 'package:PiliPlus/utils/network/doh_resolver.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 
 /// 进程内 CDN 自动选线。
 ///
@@ -35,7 +38,8 @@ class AutoCdnSelector {
   bool get probing => _probing;
   Map<String, double> get speeds => _speeds;
   bool get isFresh =>
-      _best != null && DateTime.now().millisecondsSinceEpoch - _measuredAt < _ttlMs;
+      _best != null &&
+      DateTime.now().millisecondsSinceEpoch - _measuredAt < _ttlMs;
 
   void restore() {
     final raw = GStorage.localCache.get(LocalCacheKey.autoCdnSnapshot);
@@ -103,6 +107,13 @@ class AutoCdnSelector {
           },
         ),
       );
+      if (Pref.enableDoh) {
+        dio.httpClientAdapter = IOHttpClientAdapter(
+          createHttpClient: () => HttpClient()
+            ..idleTimeout = const Duration(seconds: 15)
+            ..connectionFactory = DohResolver.connect,
+        );
+      }
       final results = <(CDNService, double)>[];
       final limiter = _Limiter(4);
       try {

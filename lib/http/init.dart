@@ -33,7 +33,36 @@ class Request {
   static Dio? _http11Dio;
   static Dio get http11Dio =>
       _http11Dio ??= _enableHttp2 ? _cloneHttp11Dio() : dio;
+  static Dio? _mediaDio;
+  static Dio get mediaDio => _mediaDio ??= _createMediaDio();
   factory Request() => _instance;
+
+  /// 独立的媒体下载客户端。
+  ///
+  /// DoH 只允许影响这里，绝不能挂到 [dio]：全局 connectionFactory 会接管
+  /// 首页、动态、gRPC 和更新检查的连接，运营商侧 HTTPDNS 一旦返回不可用
+  /// 节点，整个 App 都会表现为“服务器异常”。
+  static Dio _createMediaDio() {
+    final mediaDio =
+        Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 30),
+              headers: {
+                'user-agent': 'Mozilla/5.0',
+                'referer': 'https://www.bilibili.com/',
+              },
+              persistentConnection: true,
+            ),
+          )
+          ..httpClientAdapter = IOHttpClientAdapter(
+            createHttpClient: () => HttpClient()
+              ..idleTimeout = const Duration(seconds: 15)
+              ..autoUncompress = false
+              ..connectionFactory = DohResolver.connect,
+          );
+    return mediaDio;
+  }
 
   /// 设置cookie
   static void setCookie() {
@@ -153,9 +182,6 @@ class Request {
         client
           ..findProxy = ((_) => 'PROXY $systemProxyHost:$systemProxyPort')
           ..badCertificateCallback = (cert, host, port) => true;
-      }
-      if (Pref.enableDoh && !_enableHttp2) {
-        client.connectionFactory = DohResolver.connect;
       }
       return client;
     }
@@ -349,7 +375,7 @@ class Request {
     CancelToken? cancelToken,
   }) async {
     try {
-      return await dio.download(
+      return await (Pref.enableDoh ? mediaDio : dio).download(
         urlPath,
         savePath,
         cancelToken: cancelToken,
