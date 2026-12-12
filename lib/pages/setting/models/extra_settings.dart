@@ -256,6 +256,7 @@ List<SettingsModel> get extraSettings => [
     switchModel: SwitchModel.split(
       defaultVal: false,
       setKey: SettingBoxKey.enableSystemProxy,
+      needReboot: true,
       onTap: _showProxyDialog,
     ),
   ),
@@ -553,6 +554,7 @@ void _showProxyDialog(BuildContext context) {
               SettingBoxKey.systemProxyPort,
               systemProxyPort,
             );
+            SmartDialog.showToast('重启生效');
           },
           child: const Text('确认'),
         ),

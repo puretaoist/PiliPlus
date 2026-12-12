@@ -78,11 +78,33 @@ class _LogsPageState extends State<LogsPage> {
     }
   }
 
-  void copyLogs() {
-    Utils.copyText(
-      '```\n${logsContent.join('\n\n')}```',
-      needToast: false,
-    );
+  /// Android 剪贴板走 Binder，单次事务约 1MB；超限会抛
+  /// TransactionTooLargeException（真机日志：1.15MB 日志复制失败）。
+  /// String.length 是 UTF-16 code unit 数，Parcel 中的文本按 2 字节/单元
+  /// 估算，超过阈值就改走文件分享，避免"提示复制成功但实际没写进去"。
+  static const _maxClipboardBytes = 512 * 1024;
+
+  Future<void> copyLogs() async {
+    final text = '```\n${logsContent.join('\n\n')}```';
+    if (text.length * 2 > _maxClipboardBytes) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('日志过大，已改为文件分享'),
+            duration: _snackBarDisplayDuration,
+          ),
+        );
+      }
+      await exportLogs();
+      return;
+    }
+    try {
+      await Utils.copyText(text, needToast: false);
+    } catch (e) {
+      DiagLog.log('log.copy.fail', '复制日志失败，改为文件分享: $e');
+      await exportLogs();
+      return;
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -111,8 +133,7 @@ class _LogsPageState extends State<LogsPage> {
         return;
       }
       final dir = await getTemporaryDirectory();
-      final name =
-          'piliplus_log_${DateTime.now().millisecondsSinceEpoch}.log';
+      final name = 'piliplus_log_${DateTime.now().millisecondsSinceEpoch}.log';
       final target = File(p.join(dir.path, name));
       await target.writeAsString(await file.readAsString());
       await SharePlus.instance.share(

@@ -103,6 +103,13 @@
     `cnativeapi/hook/build.dart` 处报 `No compiler configured on host 'windows_x64'`。
     这不是代码问题；Android/CI 构建不受影响（走 NDK/系统 clang）。
     没有 MSVC 的环境只能以 `flutter analyze` 0 error 为准，test 结论留待 CI。
+14. **DoH 只能用于视频/CDN 域名**（2026-12-12 真机踩到）：`DohResolver` 接的是
+    全局 `HttpClient.connectionFactory`，一旦对所有域名生效，B 站 HTTPDNS 会把
+    `app.bilibili.com`、`api.github.com` 等控制面域名也解析到自己的节点
+    （实测 `api.github.com` 只返回 1 个海外 IP），表现为首页推荐、动态 `DynRed`、
+    更新检查同时 `badResponse`/`connectionError`，看起来像"整个 App 连不上网"。
+    现在 `resolve()` 只处理 `_mediaSuffixes` 里的媒体域名，其余直接走系统 DNS；
+    新增域名前先确认它只承载视频/CDN，别把 API 域名加进去。
 
 ## 上报参数的权威来源（勿凭记忆修改）
 

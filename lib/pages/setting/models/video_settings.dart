@@ -89,10 +89,13 @@ List<SettingsModel> get videoSettings => [
   ),
   const SwitchModel(
     title: 'DoH 域名解析',
-    subtitle: '优先使用 B 站 HTTPDNS / Cloudflare DoH，失败自动回退系统 DNS；HTTP/2 关闭时生效',
+    subtitle:
+        '仅用于视频/CDN 域名，优先 B 站 HTTPDNS，失败回退系统 DNS；'
+        'HTTP/2 关闭时生效，开启后需重启',
     leading: Icon(Icons.dns_outlined),
     setKey: SettingBoxKey.enableDoh,
     defaultVal: false,
+    needReboot: true,
   ),
   SwitchModel(
     title: '音频不跟随 CDN 设置',

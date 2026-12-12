@@ -168,6 +168,9 @@ abstract final class VideoHttp {
   }) async {
     final isCold = idx == 0;
     final isHd = profile == BiliAppProfile.hd;
+    // HD 的 access_key 不能用于手机端 appkey；切到 App 身份时强制匿名，
+    // 否则服务端会把请求当成未登录，开关也就失去意义。
+    final useLogin = isHd && Accounts.get(AccountType.recommend).isLogin;
     final params = <String, Object>{
       'c_locale': 'zh_CN',
       'channel': 'master',
@@ -193,9 +196,7 @@ abstract final class VideoHttp {
       'interest_result': ?interestResult,
       'interest_pos_ids': ?interestPosIds,
       // 会话上下文：冷启动且已登录=2、未登录=1、非冷启动=0
-      'login_event': isCold
-          ? (Accounts.get(AccountType.recommend).isLogin ? 2 : 1)
-          : 0,
+      'login_event': isCold ? (useLogin ? 2 : 1) : 0,
       'network': 'wifi',
       'open_event': isCold ? 'cold' : 'hot',
       'player_extra_content': '{"short_edge":"1080","long_edge":"1920"}',
@@ -215,7 +216,9 @@ abstract final class VideoHttp {
       queryParameters: params,
       options: Options(
         headers: {
-          'buvid': Accounts.get(.recommend).buvid,
+          'buvid': isHd
+              ? Accounts.get(.recommend).buvid
+              : AnonymousAccount().buvid,
           'fp_local': '1111111111111111111111111111111111111111111111111111111111111111',
           'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
           'session_id': '11111111',
@@ -227,7 +230,10 @@ abstract final class VideoHttp {
           'x-bili-aurora-zone': '',
           'bili-http-engine': 'cronet',
         },
-        extra: {'biliProfile': profile},
+        extra: {
+          'biliProfile': profile,
+          if (!isHd) 'account': AnonymousAccount(),
+        },
       ),
     );
     if (res.data['code'] == 0) {

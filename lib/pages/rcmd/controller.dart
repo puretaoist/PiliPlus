@@ -1,6 +1,5 @@
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
-import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/home/rcmd/interest_choose.dart';
@@ -9,7 +8,6 @@ import 'package:PiliPlus/pages/common/common_controller.dart'
     show RefreshImplMixin;
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/pages/rcmd/interest_sheet.dart';
-import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/network/bili_app_profile.dart';
@@ -116,19 +114,16 @@ class RcmdController extends CommonListController with RefreshImplMixin {
 
   @override
   Future<LoadingState> customGetData() {
-    // PiliPlus 的登录 access_key 绑定 HD appkey（114c...）。用手机 App
-    // appkey（4297...）签名会被服务端当成未登录，首页只剩通用推荐。
-    // 因此登录状态下固定 HD 身份；App 身份只对未登录请求生效。
-    final recommendLoggedIn = Accounts.get(AccountType.recommend).isLogin;
+    // PiliPlus 的登录 access_key 绑定 HD appkey（114c...），不能用于手机端
+    // appkey（4297...）。因此开着 HD 推荐池时保持登录态；切到 App 身份时
+    // 由 VideoHttp 改走匿名请求（见 rcmdVideoListApp 的 account 覆盖）。
     return switch (rcmdSource) {
       // app 接口靠 idx/flush/pull 续推，重排后必须用缓存的原始极值
       RcmdSource.app => VideoHttp.rcmdVideoListApp(
         idx: _cursor(first: _isRefresh),
         flush: _trigger.flush,
         pull: _trigger.pull,
-        profile: Pref.hdFeed || recommendLoggedIn
-            ? BiliAppProfile.hd
-            : BiliAppProfile.app,
+        profile: Pref.hdFeed ? BiliAppProfile.hd : BiliAppProfile.app,
         interestId: _interestId,
         interestResult: _interestResult,
         interestPosIds: _interestPosIds,

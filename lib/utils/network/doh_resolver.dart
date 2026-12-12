@@ -2,19 +2,46 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:crypto/crypto.dart';
 
 /// 无系统 DNS 依赖的解析器：B 站 HTTPDNS 优先，Cloudflare DoH 兜底。
 ///
+/// 只用于视频/CDN 域名。API、gRPC、GitHub 更新检查等控制面请求继续走系统
+/// DNS：B 站 HTTPDNS 会把任意域名解析成它自己的节点（实测 `api.github.com`
+/// 被解析到单个海外 IP），全局启用会导致首页、动态和更新检查一起连不上。
+///
 /// 只缓存 A 记录。解析失败时调用方必须回落到系统 DNS，不能让播放失败。
 abstract final class DohResolver {
   static const _cloudflare = '1.1.1.1';
   static const _biliServers = ['116.63.10.135', '117.185.17.235'];
+  static const _mediaSuffixes = [
+    'bilivideo.com',
+    'bilivideo.cn',
+    'bilivideo.net',
+    'akamaized.net',
+    'szbdyd.com',
+    'mountaintoys.cn',
+    'nexusedgeio.com',
+    'ahdohpiechei.com',
+  ];
+  static const _connectTimeout = Duration(seconds: 2);
+  static const _connectBudget = Duration(seconds: 4);
+  static const _failureTtl = Duration(seconds: 30);
   static final _cache = <String, _DnsEntry>{};
 
+  static bool _isMediaHost(String host) {
+    final h = host.toLowerCase();
+    if (InternetAddress.tryParse(h) != null) return false;
+    for (final suffix in _mediaSuffixes) {
+      if (h == suffix || h.endsWith('.$suffix')) return true;
+    }
+    return false;
+  }
+
   static Future<List<InternetAddress>> resolve(String host) async {
-    if (!Pref.enableDoh) return const [];
+    if (!Pref.enableDoh || !_isMediaHost(host)) return const [];
     final cached = _cache[host];
     if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
       return cached.addresses;
@@ -29,6 +56,9 @@ abstract final class DohResolver {
         }
       } catch (_) {}
     }
+    // 失败也短时缓存，避免同一域名每个连接都重试两轮 DoH 超时。
+    _cache[host] = _DnsEntry.failed(_failureTtl);
+    DiagLog.log('doh.resolve.fail', 'DoH 解析失败，回退系统 DNS: $host');
     return const [];
   }
 
@@ -42,12 +72,22 @@ abstract final class DohResolver {
       return Socket.startConnect(proxyHost, proxyPort);
     }
     final host = url.host;
-    if (host.isEmpty) return Socket.startConnect(host, url.port);
+    if (host.isEmpty || InternetAddress.tryParse(host) != null) {
+      return Socket.startConnect(host, url.port);
+    }
     final addresses = await resolve(host);
+    final deadline = DateTime.now().add(_connectBudget);
     for (final address in addresses) {
+      if (DateTime.now().isAfter(deadline)) break;
       try {
-        return await Socket.startConnect(address, url.port);
+        return await Socket.startConnect(
+          address,
+          url.port,
+        ).timeout(_connectTimeout);
       } catch (_) {}
+    }
+    if (addresses.isNotEmpty) {
+      DiagLog.once('doh.fallback', 'DoH 地址均不可用，回退系统 DNS: $host');
     }
     return Socket.startConnect(host, url.port);
   }
@@ -159,4 +199,8 @@ class _DnsEntry {
   _DnsEntry.empty()
     : addresses = const [],
       expiresAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  _DnsEntry.failed(Duration ttl)
+    : addresses = const [],
+      expiresAt = DateTime.now().add(ttl);
 }

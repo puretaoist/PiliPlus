@@ -2,6 +2,35 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-12 DoH 只用于视频域名，补齐重启提示
+
+- 修复开启「DoH 域名解析」后首页推荐、动态 `DynRed`、更新检查一起连不上：
+  `DohResolver` 之前对所有域名生效，而 B 站 HTTPDNS 会把任意域名解析到
+  自己的节点（实测 `api.github.com` 只返回 1 个海外 IP），移动网络下直接
+  `connectionError` 或 `badResponse`。
+- 现在 DoH 只解析视频/CDN 域名（`bilivideo.*`、`akamaized.net`、`szbdyd.com`
+  等），API、gRPC、GitHub 一律走系统 DNS；单个地址连接超时 2s、总预算 4s，
+  失败结果缓存 30s，全部失败回退系统 DNS 并记 `doh.fallback`。
+- 修正「使用 HD 推荐池」开关在登录态下无效的问题：之前
+  `Pref.hdFeed || recommendLoggedIn` 会强制 HD。现在开启走 HD（登录后
+  个性化），关闭走手机端匿名身份（HD access_key 不能用于手机 appkey），
+  切换后立即重载首页。
+- DoH 与系统代理开关补 `needReboot`，切换后提示「重启生效」；保存代理
+  host/port 也提示重启，与上游需要重启的选项保持一致。
+- 验证：`flutter analyze --no-pub --no-fatal-infos` 0 error / 0 warning；
+  本地 HTTPDNS 查询确认 `api.github.com` 只返回 1 个海外 IP、
+  `upos-*.bilivideo.com` 返回视频节点。真机 DoH 播放待验证。
+
+## 2026-12-12 大日志复制改走文件分享（fork-2.2.4 后）
+
+- 修复设置 → 日志 → 「复制日志」在日志过大时抛
+  `TransactionTooLargeException`：真机日志 1,158,216 字节，超过 Android
+  Binder 单次事务约 1MB 的上限，剪贴板实际未写入。
+- 现在按 UTF-16 估算超过 512KB 时直接改走「导出日志」的系统分享；
+  复制抛异常时记录 `log.copy.fail` 并回退到分享，不再先弹「复制成功」。
+- 验证：`flutter analyze --no-pub --no-fatal-infos` 0 error / 0 warning。
+  大日志在真机上的分享流程待验证。
+
 ## 2026-12-12 BAS 锁相时钟、specialDms 与按钮跳转（fork-2.2.4）
 
 **BAS 播放时钟**
