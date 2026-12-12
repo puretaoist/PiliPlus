@@ -62,6 +62,8 @@ import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
+import 'package:PiliPlus/utils/playback_progress_policy.dart';
+import 'package:PiliPlus/utils/playback_progress_store.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/reply_scheme_helper.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -338,12 +340,30 @@ class VideoDetailController extends GetxController
 
   final isLoginVideo = Accounts.get(AccountType.video).isLogin;
 
-  late final watchProgress = GStorage.watchProgress;
   void cacheLocalProgress() {
-    if (plPlayerController.playerStatus.isCompleted) {
-      watchProgress.put(cid.value.toString(), entry.totalTimeMilli);
-    } else if (playedTime case final playedTime?) {
-      watchProgress.put(cid.value.toString(), playedTime.inMilliseconds);
+    try {
+      final position = plPlayerController.positionInMilliseconds > 0
+          ? plPlayerController.positionInMilliseconds
+          : playedTime?.inMilliseconds ?? 0;
+      PlaybackProgressStorage.saveFor(
+        bvid: isFileSource ? '' : bvid,
+        cid: cid.value,
+        positionMs: position,
+        durationMs: _playbackDurationMs,
+      );
+    } catch (_) {
+      // Progress is best-effort: never let a closed Hive box break dispose.
+    }
+  }
+
+  int get _playbackDurationMs {
+    final playerDuration = plPlayerController.durationInMilliseconds;
+    if (playerDuration > 0) return playerDuration;
+    if (isFileSource) return entry.totalTimeMilli;
+    try {
+      return data.timeLength ?? 0;
+    } catch (_) {
+      return 0;
     }
   }
 
@@ -388,12 +408,17 @@ class VideoDetailController extends GetxController
       width: entry.ep?.width ?? entry.pageData?.width ?? 1,
       height: entry.ep?.height ?? entry.pageData?.height ?? 1,
     );
-    if (watchProgress.get(cid.value.toString()) case final int progress?) {
-      if (progress >= entry.totalTimeMilli - 400) {
-        defaultST = Duration.zero;
-      } else {
-        defaultST = Duration(milliseconds: progress);
-      }
+    final progress = PlaybackProgressStorage.getFor(
+      bvid: '',
+      cid: cid.value,
+    );
+    if (progress != null) {
+      defaultST = Duration(
+        milliseconds: PlaybackProgressPolicy.resolveResumePositionMs(
+          progressMs: progress,
+          durationMs: entry.totalTimeMilli,
+        ),
+      );
     } else {
       defaultST = Duration.zero;
     }
@@ -1440,10 +1465,8 @@ class VideoDetailController extends GetxController
 
   @override
   void onClose() {
+    cacheLocalProgress();
     cid.close();
-    if (isFileSource) {
-      cacheLocalProgress();
-    }
     introScrollCtr?.dispose();
     introScrollCtr = null;
     tabCtr.dispose();
@@ -1457,9 +1480,7 @@ class VideoDetailController extends GetxController
   }
 
   void onReset({bool isStein = false}) {
-    if (isFileSource) {
-      cacheLocalProgress();
-    }
+    cacheLocalProgress();
 
     playedTime = null;
     defaultST = null;

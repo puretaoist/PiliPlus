@@ -4,7 +4,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:PiliPlus/http/init.dart';
+import 'package:PiliPlus/http/live.dart';
 import 'package:PiliPlus/services/logger.dart';
+import 'package:PiliPlus/utils/diag_log.dart';
+import 'package:PiliPlus/utils/live_reconnect_policy.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -151,17 +154,78 @@ class LiveMessageStream {
     required this.roomId,
     required this.uid,
     required this.servers,
-  });
+  }) {
+    _reconnect = LiveReconnectController(
+      connect: _connect,
+      onConnected: _onConnected,
+      onMessage: _onMessage,
+      onHeartbeat: _onHeartbeat,
+      onDisconnected: _onDisconnected,
+    );
+  }
 
   static final _zlib = ZLibDecoder();
 
-  bool _active = true;
-  WebSocketChannel? _channel;
-  StreamSubscription? _socketSubscription;
-  Timer? _timer;
   static const String logTag = "LiveStreamService";
 
+  late final LiveReconnectController _reconnect;
+  bool _started = false;
+  bool _closed = false;
+  int _heartbeatSeq = 1;
+
   Future<void> init() async {
+    if (_closed || _started) return;
+    _started = true;
+    await _reconnect.start();
+  }
+
+  Future<LiveSocketConnection> _connect(int generation) async {
+    if (generation > 1) {
+      await _refreshDanmakuConfig();
+    }
+    return _WebSocketLiveConnection(await _openChannel());
+  }
+
+  Future<void> _refreshDanmakuConfig() async {
+    final res = await LiveHttp.liveRoomGetDanmakuToken(roomId: roomId);
+    final info = res.dataOrNull;
+    if (info == null) {
+      throw StateError('refresh danmaku config failed');
+    }
+    final nextServers = <String>[];
+    for (final host in info.hostList) {
+      final name = host.host;
+      final port = host.wssPort;
+      if (name == null || name.isEmpty || port == null) continue;
+      nextServers.add('wss://$name:$port/sub');
+    }
+    if (nextServers.isEmpty) {
+      throw StateError('refresh danmaku host list is empty');
+    }
+    streamToken = info.token;
+    servers = nextServers;
+  }
+
+  Future<WebSocketChannel> _openChannel() async {
+    Object? lastError;
+    for (final server in servers) {
+      WebSocketChannel? channel;
+      try {
+        channel = WebSocketChannel.connect(Uri.parse(server));
+        await channel.ready.timeout(const Duration(seconds: 8));
+        return channel;
+      } catch (error) {
+        lastError = error;
+        try {
+          await channel?.sink.close();
+        } catch (_) {}
+      }
+    }
+    throw Exception('all servers connect failed: $lastError');
+  }
+
+  void _onConnected(int generation, LiveSocketConnection connection) {
+    _heartbeatSeq = 1;
     final authPackage = AuthPackage(
       header: const PackageHeader(
         protocolVer: 1,
@@ -177,38 +241,37 @@ class LiveMessageStream {
         key: streamToken,
       ),
     );
+    connection.send(authPackage.marshal());
+  }
 
-    // final marshaledData = authPackage.marshal();
-    // logger.d(marshaledData);
-    try {
-      Future<WebSocketChannel> getSocket() async {
-        for (final server in servers) {
-          try {
-            final channel = WebSocketChannel.connect(Uri.parse(server));
-            await channel.ready;
-            return channel;
-          } catch (_) {}
-        }
-        throw Exception("all servers connect failed");
-      }
+  void _onMessage(int generation, dynamic data) {
+    if (!_reconnect.isCurrentGeneration(generation)) return;
+    onData(data);
+  }
 
-      _channel = await getSocket();
-      if (!_active) {
-        if (kDebugMode) logger.i("$logTag init inactive $hashCode");
-        close();
-        return;
-      }
-      // logger
-      //   ..d('$logTag ===> TCP连接建立')
-      //   ..d('$logTag ===> 发送认证包');
-      _socketSubscription = _channel?.stream.listen(
-        onData,
-        onDone: close,
-        onError: (_) => close(),
-      );
-      _channel?.sink.add(authPackage.marshal());
-    } catch (e) {
-      SmartDialog.showToast("弹幕地址链接失败: $e");
+  void _onHeartbeat(int generation, LiveSocketConnection connection) {
+    final package = HeartbeatPackage(
+      header: PackageHeader(
+        protocolVer: 1,
+        operationCode: 2,
+        seq: _heartbeatSeq++,
+      ),
+    );
+    connection.send(package.marshal());
+  }
+
+  void _onDisconnected(
+    int generation,
+    LiveDisconnectReason reason,
+    Object? error,
+  ) {
+    final message =
+        '$logTag disconnected gen=$generation reason=${reason.name}'
+        '${error == null ? '' : ' error=$error'}';
+    DiagLog.log('live.reconnect', message);
+    if (kDebugMode) logger.w(message);
+    if (generation == 1 && reason == LiveDisconnectReason.connectFailed) {
+      SmartDialog.showToast("弹幕地址链接失败: ${error ?? reason.name}");
     }
   }
 
@@ -238,38 +301,6 @@ class LiveMessageStream {
     } catch (_) {}
   }
 
-  Future<void> _heartBeat() async {
-    if (!_active) {
-      if (kDebugMode) logger.i("$logTag init heartBeat inactive $hashCode");
-      close();
-      return;
-    }
-    if (kDebugMode) logger.i("$logTag 直播间信息流认证成功 $hashCode");
-    int heartBeatCount = 1;
-    _timer ??= Timer.periodic(const Duration(seconds: 30), (timer) {
-      if (!_active) {
-        if (kDebugMode) logger.i("$logTag heartBeat inactive $hashCode");
-        timer.cancel();
-        close();
-        return;
-      }
-      if (kDebugMode) logger.i("$logTag heartBeat $hashCode");
-      final package = HeartbeatPackage(
-        header: PackageHeader(
-          protocolVer: 1,
-          operationCode: 2,
-          seq: heartBeatCount,
-        ),
-      );
-      try {
-        _channel?.sink.add(package.marshal());
-      } catch (_) {
-        timer.cancel();
-      }
-      heartBeatCount++;
-    });
-  }
-
   void addEventListener(void Function(dynamic) func) {
     _eventListeners.add(func);
   }
@@ -280,9 +311,8 @@ class LiveMessageStream {
     if (header != null) {
       //心跳包回复不用处理
       if (header.operationCode == 3) return;
-      if (header.operationCode == 8) {
-        _heartBeat();
-      }
+      //认证回复不用处理
+      if (header.operationCode == 8) return;
       final List<int> decompressedData;
       try {
         switch (header.protocolVer) {
@@ -311,14 +341,27 @@ class LiveMessageStream {
   }
 
   void close() {
-    _active = false;
+    if (_closed) return;
+    _closed = true;
     if (kDebugMode) logger.i("$logTag close $hashCode");
-    _timer?.cancel();
-    _timer = null;
     _eventListeners.clear();
-    _socketSubscription?.cancel();
-    _socketSubscription = null;
-    _channel?.sink.close();
-    _channel = null;
+    unawaited(_reconnect.close());
   }
+}
+
+class _WebSocketLiveConnection implements LiveSocketConnection {
+  _WebSocketLiveConnection(this._channel);
+
+  final WebSocketChannel _channel;
+
+  @override
+  Stream<dynamic> get stream => _channel.stream;
+
+  @override
+  void send(List<int> data) {
+    _channel.sink.add(data);
+  }
+
+  @override
+  Future<void> close() => _channel.sink.close();
 }

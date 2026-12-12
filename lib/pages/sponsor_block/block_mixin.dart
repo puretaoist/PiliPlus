@@ -10,6 +10,7 @@ import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/sponsor_segment_policy.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -41,9 +42,12 @@ mixin BlockMixin on GetxController {
   StreamSubscription<Duration>? _blockListener;
   StreamSubscription<Duration>? get blockListener => _blockListener;
   late final List<SegmentModel> _segmentList = <SegmentModel>[];
+  late final List<SegmentModel> _skipSegmentList = <SegmentModel>[];
+  final SponsorSkipSession _skipSession = SponsorSkipSession();
   late final RxList<Segment> segmentProgressList = <Segment>[].obs;
 
   Timer? _skipTimer;
+  bool _isSkipping = false;
   late final listKey = GlobalKey<AnimatedListState>();
   late final List<Object> listData = [];
 
@@ -79,7 +83,7 @@ mixin BlockMixin on GetxController {
 
   Future<void> initSkip() async {
     if (isClosed) return;
-    if (_segmentList.isNotEmpty) {
+    if (_skipSegmentList.isNotEmpty) {
       _blockListener?.cancel();
       await player?.stream.buffer.first;
       if (isClosed) return;
@@ -92,30 +96,32 @@ mixin BlockMixin on GetxController {
     if (currentPos != _lastBlockPos) {
       _lastBlockPos = currentPos;
       final msPos = position.inMilliseconds;
-      for (SegmentModel item in _segmentList) {
+      for (SegmentModel item in _skipSegmentList) {
         // if (kDebugMode) {
         //   debugPrint(
         //       '${position.inSeconds},,${item.segment.first},,${item.segment.second},,${item.skipType.name},,${item.hasSkipped}');
         // }
         if (msPos >= item.segment.$1 && msPos < item.segment.$2) {
-          switch (item.skipType) {
-            case SkipType.alwaysSkip:
-              onSkip(item);
-              break;
-            case SkipType.skipOnce:
-              if (!item.hasSkipped) {
-                item.hasSkipped = true;
-                onSkip(item);
-              }
-              break;
-            case SkipType.skipManually:
-              if (!item.hasSkipped) {
-                item.hasSkipped = true;
-                onAddItem(item);
-              }
-              break;
-            default:
-              break;
+          if (!_skipSession.isSuppressed(_segmentKey(item))) {
+            switch (item.skipType) {
+              case SkipType.alwaysSkip:
+                onSkip(item, fromPositionMs: msPos);
+                break;
+              case SkipType.skipOnce:
+                if (!item.hasSkipped) {
+                  _markSkippedOnce(item);
+                  onSkip(item, fromPositionMs: msPos);
+                }
+                break;
+              case SkipType.skipManually:
+                if (!item.hasSkipped) {
+                  item.hasSkipped = true;
+                  onAddItem(item);
+                }
+                break;
+              default:
+                break;
+            }
           }
           break;
         } else {
@@ -127,6 +133,73 @@ mixin BlockMixin on GetxController {
         }
       }
     }
+  }
+
+  SponsorSegmentKey _segmentKey(SegmentModel item) => SponsorSegmentKey(
+    startMs: item.segment.$1,
+    endMs: item.segment.$2,
+    category: item.segmentType.name,
+  );
+
+  void _markSkippedOnce(SegmentModel item) {
+    item.hasSkipped = true;
+    for (final source in _segmentList) {
+      if (source.segment.$1 < item.segment.$2 &&
+          item.segment.$1 < source.segment.$2) {
+        source.hasSkipped = true;
+      }
+    }
+  }
+
+  SegmentModel _mergedHostOf(SegmentModel item) {
+    for (final merged in _skipSegmentList) {
+      if (merged.segment.$1 <= item.segment.$1 &&
+          item.segment.$1 < merged.segment.$2) {
+        return merged;
+      }
+    }
+    return item;
+  }
+
+  void _rebuildSkipSegments() {
+    final merged = mergeSponsorSegments<SegmentModel>(
+      _segmentList.map(
+        (item) => SponsorSegmentInput<SegmentModel>(
+          item: item,
+          startMs: item.segment.$1,
+          endMs: item.segment.$2,
+          category: item.segmentType.name,
+        ),
+      ),
+    );
+    _skipSegmentList
+      ..clear()
+      ..addAll(
+        merged.map((segment) {
+          final first = segment.item;
+          final model = segment.sources.length == 1
+              ? first
+              : SegmentModel(
+                  uuid: first.uuid,
+                  segmentType: first.segmentType,
+                  segment: (segment.startMs, segment.endMs),
+                  skipType: _mergedSkipType(first, segment.lengthMs),
+                );
+          if (segment.sources.any((source) => source.item.hasSkipped)) {
+            model.hasSkipped = true;
+          }
+          return model;
+        }),
+      );
+  }
+
+  SkipType _mergedSkipType(SegmentModel first, int lengthMs) {
+    if (!isBlock) return first.skipType;
+    final skipType = blockConfig.blockSettings[first.segmentType.index].second;
+    if (skipType != SkipType.showOnly && lengthMs < blockConfig.blockLimit) {
+      return SkipType.showOnly;
+    }
+    return skipType;
   }
 
   void handleSBData(List<SegmentItemModel> list) {
@@ -158,19 +231,22 @@ mixin BlockMixin on GetxController {
                 },
               ),
         );
+        _rebuildSkipSegments();
 
         // _segmentProgressList
-        segmentProgressList.addAll(
-          _segmentList.map((e) {
-            double start = (e.segment.$1 / duration).clamp(0.0, 1.0);
-            double end = (e.segment.$2 / duration).clamp(0.0, 1.0);
-            return Segment(
-              start: start,
-              end: end,
-              color: blockConfig._getColor(e.segmentType),
-            );
-          }),
-        );
+        segmentProgressList
+          ..clear()
+          ..addAll(
+            _skipSegmentList.map((e) {
+              double start = (e.segment.$1 / duration).clamp(0.0, 1.0);
+              double end = (e.segment.$2 / duration).clamp(0.0, 1.0);
+              return Segment(
+                start: start,
+                end: end,
+                color: blockConfig._getColor(e.segmentType),
+              );
+            }),
+          );
 
         if (_blockListener == null && (autoPlay || preInitPlayer)) {
           initSkip();
@@ -232,21 +308,82 @@ mixin BlockMixin on GetxController {
     }
   }
 
-  Future<void> onSkip(SegmentModel item, {bool isSkip = true}) async {
+  Future<void> onSkip(
+    SegmentModel item, {
+    bool isSkip = true,
+    int? fromPositionMs,
+  }) async {
+    if (isSkip && _isSkipping) return;
+    final originalPosition = fromPositionMs ?? currPosInMilliseconds;
+    if (isSkip) {
+      _isSkipping = true;
+      _skipSession.markSkipped(
+        _segmentKey(_mergedHostOf(item)),
+        originalPosition,
+      );
+    }
     try {
       await seekTo(Duration(milliseconds: item.segment.$2));
       if (isSkip) {
-        _skipToast(item);
+        _onSkipped(item);
       } else {
         _showBlockToast('已跳至${item.segmentType.shortTitle}');
       }
     } catch (e) {
+      if (isSkip) _skipSession.clearPendingUndo();
       if (kDebugMode) debugPrint('failed to skip: $e');
       if (isSkip) {
         _showBlockToast('${item.segmentType.shortTitle}片段跳过失败');
       } else {
         _showBlockToast('跳转失败');
       }
+    } finally {
+      if (isSkip) _isSkipping = false;
+    }
+  }
+
+  void _onSkipped(SegmentModel item) {
+    if (isClosed) return;
+    if (isBlock && Pref.blockTrack) {
+      SponsorBlock.viewedVideoSponsorTime(item.uuid);
+    }
+    _showUndoBar(item);
+  }
+
+  ScaffoldMessengerState? get _scaffoldMessenger {
+    final context = Get.context;
+    return context == null ? null : ScaffoldMessenger.maybeOf(context);
+  }
+
+  void _showUndoBar(SegmentModel item) {
+    final messenger = _scaffoldMessenger;
+    if (messenger == null) {
+      if (autoPlay && Pref.blockToast) {
+        _showBlockToast('已跳过${item.segmentType.shortTitle}片段');
+      }
+      return;
+    }
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('已跳过${item.segmentType.shortTitle}片段'),
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(label: '撤销', onPressed: _undoSkip),
+        ),
+      );
+  }
+
+  Future<void> _undoSkip() async {
+    final positionMs = _skipSession.undo();
+    if (positionMs == null) return;
+    try {
+      await seekTo(Duration(milliseconds: positionMs));
+      if (isClosed) return;
+      _showBlockToast('已撤销空降');
+    } catch (e) {
+      if (kDebugMode) debugPrint('failed to undo sponsor skip: $e');
+      _showBlockToast('撤销失败');
     }
   }
 
@@ -448,11 +585,13 @@ mixin BlockMixin on GetxController {
     _lastBlockPos = null;
     videoLabel?.value = '';
     _segmentList.clear();
+    _skipSegmentList.clear();
+    _skipSession.reset();
     segmentProgressList.clear();
   }
 
   Duration? getFirstSegment([int pos = 0]) {
-    for (var i in _segmentList..sort()) {
+    for (var i in _skipSegmentList..sort()) {
       final (start, end) = i.segment;
       if (start == end) {
         continue;
@@ -463,7 +602,7 @@ mixin BlockMixin on GetxController {
           _ => false,
         }) {
           _skipToast(i);
-          i.hasSkipped = true;
+          _markSkippedOnce(i);
           pos = math.max(pos, i.segment.$2);
         }
       } else {

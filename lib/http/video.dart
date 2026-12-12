@@ -39,6 +39,7 @@ import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/network/bili_app_profile.dart';
+import 'package:PiliPlus/utils/history_report_params.dart';
 import 'package:PiliPlus/utils/network/page_action_tracker.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
@@ -74,11 +75,15 @@ abstract final class VideoHttp {
     return _deviceModel!;
   }
 
-  /// 校验「手机端参数 + HD appkey」能否识别登录态。
+  /// 校验 HD access_key 能否识别登录态。
   ///
   /// feed/index 对失效 access_key 不报错，而是静默返回匿名内容；这里用
   /// `/x/v2/account/myinfo` 明确确认 mid，失败就回退 HD，避免用户以为
   /// 自己在看 App 推荐池，实际却是匿名。
+  ///
+  /// 验签使用 HD 平板身份（token 的签发形态）；真正请求 feed 时再用
+  /// [BiliAppProfile.appAuth] 的 `android_i` 手机推荐身份。两者解耦，
+  /// 避免用 `android_i` 调 myinfo 产生假阴性。
   static Future<bool> appProfileAuthValid() async {
     final account = Accounts.get(AccountType.recommend);
     if (!account.isLogin) return false;
@@ -88,7 +93,7 @@ abstract final class VideoHttp {
       return _appAuthValid!;
     }
     try {
-      const profile = BiliAppProfile.appAuth;
+      const profile = BiliAppProfile.hd;
       final res = await Request().get(
         '${HttpString.appBaseUrl}/x/v2/account/myinfo',
         queryParameters: profile.defaultParams,
@@ -216,7 +221,7 @@ abstract final class VideoHttp {
     String? interestPosIds,
   }) async {
     final isCold = idx == 0;
-    final isHd = profile == BiliAppProfile.hd;
+    final feed = profile.feed;
     // 手机端参数 + HD appkey 验签：access_key 只有在 HD appkey 下才有效。
     // 仅真正的未登录 App 模式才强制匿名。
     final isAnonymousApp = profile == BiliAppProfile.app;
@@ -229,15 +234,15 @@ abstract final class VideoHttp {
       // column=4 会拉到质量偏差的内容池，qn=32 声明成 480P 也会影响服务端筛选
       'column': 2,
       'column_timestamp': 0,
-      'device': isHd ? 'pad' : 'phone',
+      'device': feed.device,
       'device_name': await _deviceName(),
       'device_type': 0,
       'disable_rcmd': 0,
       'flush': flush,
-      'fnval': isHd ? 976 : 272,
+      'fnval': feed.fnval,
       'fnver': 0,
-      'force_host': isHd ? 2 : 0, //使用https
-      'fourk': isHd ? 1 : 0,
+      'force_host': feed.forceHost, //使用https
+      'fourk': feed.fourk,
       'guidance': 0,
       'https_url_req': 0,
       'idx': idx,
@@ -253,13 +258,13 @@ abstract final class VideoHttp {
       'player_extra_content': '{"short_edge":"1080","long_edge":"1920"}',
       'player_net': 1,
       'pull': pull ? 'true' : 'false',
-      'qn': 80,
+      'qn': feed.qn,
       'qn_policy': 0,
       'recsys_mode': 0,
       's_locale': 'zh_CN',
       'splash_id': '',
       'video_mode': 1,
-      'voice_balance': 1,
+      'voice_balance': feed.voiceBalance,
       ...profile.defaultParams,
     };
     final res = await Request().get(
@@ -1288,34 +1293,21 @@ abstract final class VideoHttp {
   ) {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final accessKey = Accounts.get(AccountType.main).accessKey;
-    final params = <String, dynamic>{
-      'aid': ctx.aid,
-      'cid': ctx.cid,
-      'duration': ctx.videoDuration,
-      'progress': progressValue,
-      'type': ctx.type,
-      'device_ts': now,
-      'start_ts': ctx.startTs,
-      'source': 'player-old',
-      'scene': 'front',
-      'sid': ctx.seasonId ?? 0,
-      'epid': ctx.epId ?? 0,
-      'sub_type': ctx.subType ?? 0,
-      // 公参：本地实测缺 platform/build 等会被判 -400（bbspace 由
-      // restClient 自动注入，这里需手动带全）
-      'build': 8620300,
-      'mobi_app': 'android',
-      'platform': 'android',
-      'c_locale': 'zh-Hans_CN',
-      's_locale': 'zh-Hans_CN',
-      'channel': '360',
-      'disable_rcmd': 0,
-      'statistics': _statisticsAppAndroid,
-      'ts': now,
-      'access_key': ?accessKey,
-      'appkey': _appKeyAndroid,
-    };
-    params['sign'] = _mobileSign(params);
+    if (accessKey == null || accessKey.isEmpty) return Future.value(false);
+    final params = HistoryReportParams.app(
+      aid: ctx.aid,
+      cid: ctx.cid,
+      durationSec: ctx.videoDuration,
+      progressSec: progressValue,
+      type: ctx.type,
+      deviceTs: now,
+      startTs: ctx.startTs,
+      ts: now,
+      accessKey: accessKey,
+      sid: ctx.seasonId ?? 0,
+      epid: ctx.epId ?? 0,
+      subType: ctx.subType ?? 0,
+    );
     return (_heartbeatDio ??= Dio(
           BaseOptions(
             connectTimeout: const Duration(seconds: 10),
@@ -1329,9 +1321,7 @@ abstract final class VideoHttp {
           options: Options(
             contentType: Headers.formUrlEncodedContentType,
             headers: {
-              'accept': '*/*',
-              'user-agent': _userAgentAppAndroid,
-              'app-key': 'android64',
+              ...HistoryReportParams.headers,
               'bili-http-engine': 'cronet',
               'env': 'prod',
               // 与心跳一致带上设备身份头：缺 buvid/session_id 时该接口更容易被风控拒

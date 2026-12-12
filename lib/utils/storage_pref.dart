@@ -470,6 +470,12 @@ abstract final class Pref {
   static bool get aiCommentFilter =>
       _setting.get(SettingBoxKey.aiCommentFilter, defaultValue: false);
 
+  static bool get aiCommentBlock =>
+      _setting.get(SettingBoxKey.aiCommentBlock, defaultValue: false);
+
+  static int get aiCommentBlockStrength =>
+      _setting.get(SettingBoxKey.aiCommentBlockStrength, defaultValue: 2);
+
   static bool get autoUpdate =>
       _setting.get(SettingBoxKey.autoUpdate, defaultValue: true);
 

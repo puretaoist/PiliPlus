@@ -96,6 +96,8 @@ abstract final class SettingBoxKey {
       enableDoh = 'enableDoh',
       hdFeed = 'hdFeed',
       aiCommentFilter = 'aiCommentFilter',
+      aiCommentBlock = 'aiCommentBlock',
+      aiCommentBlockStrength = 'aiCommentBlockStrength',
       horizontalPreview = 'horizontalPreview',
       banWordForReply = 'banWordForReply',
       banWordForZone = 'banWordForZone',

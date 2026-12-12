@@ -14,8 +14,8 @@ import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/network/bili_app_profile.dart';
 import 'package:PiliPlus/utils/network/page_action_tracker.dart';
+import 'package:PiliPlus/utils/playback_progress_store.dart';
 import 'package:PiliPlus/utils/rcmd_resort.dart';
-import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -116,8 +116,8 @@ class RcmdController extends CommonListController with RefreshImplMixin {
 
   @override
   Future<LoadingState> customGetData() async {
-    // PiliPlus 的登录 access_key 绑定 HD appkey（114c...）。App 推荐池用
-    // 手机端参数，但仍用 HD appkey 验签；只有未登录时才走纯匿名 App 身份。
+    // PiliPlus 的登录 access_key 绑定 HD appkey（114c...）。登录后走
+    // `android_i`（HD 签名 + 手机推荐池），未登录才走纯匿名 `android`。
     var profile = BiliAppProfile.hd;
     if (!Pref.hdFeed) {
       final loggedIn = Accounts.get(AccountType.recommend).isLogin;
@@ -271,6 +271,7 @@ class RcmdController extends CommonListController with RefreshImplMixin {
     final order = RcmdResort.computeOrder(
       batch,
       progressMs: _progressOf,
+      progressOfItem: _progressOfItem,
       zoneOf: RcmdResort.zoneOfItem,
     );
     if (order == null) return;
@@ -282,9 +283,20 @@ class RcmdController extends CommonListController with RefreshImplMixin {
     // 不记成功日志：重排效果在界面上直接可见，且本项目约定只记失败/降级
   }
 
-  /// 本地播放进度（按 cid 存），零额外请求
+  /// 优先用条目自带的 bvid+cid 精确查 scoped key。
+  static int? _progressOfItem(BaseRcmdVideoItemModel item) {
+    final cid = item.cid;
+    if (cid == null || cid <= 0) return null;
+    final bvid = item.bvid;
+    if (bvid != null && bvid.isNotEmpty) {
+      return PlaybackProgressStorage.getFor(bvid: bvid, cid: cid);
+    }
+    return _progressOf(cid);
+  }
+
+  /// 只有 cid 时的有界兜底（最多扫描 4096 条 scoped 进度）。
   static int? _progressOf(int cid) =>
-      GStorage.watchProgress.get(cid.toString());
+      PlaybackProgressStorage.getByCidSuffix(cid);
 
   @override
   Future<void> onRefresh() {

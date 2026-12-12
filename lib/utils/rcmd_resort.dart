@@ -1,5 +1,6 @@
 import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/model_rec_video_item.dart';
+import 'package:PiliPlus/utils/rcmd_resort_policy.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 
 /// 首页推荐在客户端重排（P1）。
@@ -15,6 +16,8 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 /// 2. 本地 `watchProgress`（按 cid 存的播放进度，用户真的点开过才写）
 ///    → 已看完的降权、看过一部分的轻微降权
 /// 3. 相邻去重：同 UP、同分区不要连着排（首页常见连续多条同一 UP）
+/// 4. 疲劳抑制（有信号才生效）：同 UP 连续第 2/3 次出现时惩罚递增，
+///    同分区过密时加密度惩罚；最终位移不超过 `MAX_SHIFT=3`
 ///
 /// 刻意**不做**的事（避免猜用户的品味）：
 /// - 不按播放量高低排序（"爆款"不等于用户不爱看）
@@ -50,13 +53,13 @@ abstract final class RcmdResort {
   static set enabled(bool value) => _enabled = value;
 
   /// 关注的 UP：明显提权
-  static const double followedBonus = 3.0;
+  static const double followedBonus = RcmdResortPolicy.followedBonus;
 
   /// 已看完（进度到达片尾）：明显降权
-  static const double completedPenalty = -4.0;
+  static const double completedPenalty = RcmdResortPolicy.completedPenalty;
 
   /// 看过一部分：轻微降权（可能还想继续看，不能压太狠）
-  static const double openedPenalty = -1.0;
+  static const double openedPenalty = RcmdResortPolicy.openedPenalty;
 
   /// 与「上一条」同 UP 的惩罚。
   /// 取值大于 [followedBonus]，保证"关注了但连续刷到同一 UP"时会让位 ——
@@ -65,17 +68,22 @@ abstract final class RcmdResort {
   /// 刻意**不设"每个 UP 最多出现 N 条"的硬上限**：如果用户关注了某 UP
   /// 且服务端连发 6 条，说明这确实是他的兴趣所在；压掉等于替用户做决定。
   /// 这里只负责让它们不连在一起，不负责减少总量。
-  static const double adjacentSameMidPenalty = 4.0;
+  static const double adjacentSameMidPenalty =
+      RcmdResortPolicy.adjacentSameMidPenalty;
 
   /// 与「上一条」同分区的惩罚（弱于同 UP：同分区连着看通常无所谓）
-  static const double adjacentSameZonePenalty = 0.8;
+  static const double adjacentSameZonePenalty =
+      RcmdResortPolicy.adjacentSameZonePenalty;
+
+  /// 单条最多位移（MAX_SHIFT=3）。
+  ///
+  /// 只在触发疲劳/多样性修正时启用；没有信号时输出仍与改动前完全一致。
+  static const int maxShift = RcmdResortPolicy.maxShift;
 
   /// 「已看完」判定：进度距片尾不足 5 秒。
   /// 时长未知时不做判断（`duration <= 0`）—— 宁可不动顺序。
-  static bool isCompleted(int progressMs, int durationSec) {
-    if (durationSec <= 0 || progressMs <= 0) return false;
-    return durationSec * 1000 - progressMs <= 5000;
-  }
+  static bool isCompleted(int progressMs, int durationSec) =>
+      RcmdResortPolicy.isCompleted(progressMs, durationSec);
 
   /// 计算重排后的下标顺序；不需要调整时返回 null。
   ///
@@ -90,96 +98,23 @@ abstract final class RcmdResort {
   static List<int>? computeOrder(
     List<BaseRcmdVideoItemModel> items, {
     required int? Function(int cid) progressMs,
+    int? Function(BaseRcmdVideoItemModel item)? progressOfItem,
     int? Function(BaseRcmdVideoItemModel item)? zoneOf,
   }) {
     if (items.length < 2) return null;
 
-    final zones = List<int?>.filled(items.length, null);
-    if (zoneOf != null) {
-      for (var i = 0; i < items.length; i++) {
-        zones[i] = zoneOf(items[i]);
-      }
-    }
-
-    final scores = List<double>.filled(items.length, 0);
-    for (var i = 0; i < items.length; i++) {
-      scores[i] = _score(items[i], progressMs);
-    }
-
-    // 整批只有一个 UP / 只有一个分区时，"错开"无处可去，只按分数排即可，
-    // 否则邻接惩罚会在同分条目之间制造无意义的顺序抖动。
-    final midSpreadable = _distinctCount(items, (i) => i.owner.mid) > 1;
-    final zoneSpreadable = zones.where((z) => z != null).toSet().length > 1;
-
-    final remaining = List<int>.generate(items.length, (i) => i);
-    final order = <int>[];
-    int? lastMid;
-    int? lastZone;
-
-    while (remaining.isNotEmpty) {
-      var bestPos = 0;
-      var bestValue = double.negativeInfinity;
-      for (var pos = 0; pos < remaining.length; pos++) {
-        final index = remaining[pos];
+    return RcmdResortPolicy.computeOrder(
+      length: items.length,
+      midOf: (index) => items[index].owner.mid,
+      followedOf: (index) => items[index].isFollowed,
+      durationOf: (index) => items[index].duration,
+      progressOf: (index) {
         final item = items[index];
-        var value = scores[index];
-        if (midSpreadable && lastMid != null && item.owner.mid == lastMid) {
-          value -= adjacentSameMidPenalty;
-        }
-        final zone = zones[index];
-        if (zoneSpreadable && lastZone != null && zone == lastZone) {
-          value -= adjacentSameZonePenalty;
-        }
-        // 严格大于：等分保持原有相对顺序（稳定）
-        if (value > bestValue) {
-          bestValue = value;
-          bestPos = pos;
-        }
-      }
-
-      final picked = remaining.removeAt(bestPos);
-      order.add(picked);
-      lastMid = items[picked].owner.mid;
-      lastZone = zones[picked];
-    }
-
-    for (var i = 0; i < order.length; i++) {
-      if (order[i] != i) return order;
-    }
-    // 顺序没变就不返回，让调用方完全跳过写入
-    return null;
-  }
-
-  static double _score(
-    BaseRcmdVideoItemModel item,
-    int? Function(int cid) progressMs,
-  ) {
-    var score = 0.0;
-    if (item.isFollowed) score += followedBonus;
-
-    final cid = item.cid;
-    if (cid != null) {
-      final progress = progressMs(cid);
-      if (progress != null && progress > 0) {
-        score += isCompleted(progress, item.duration)
-            ? completedPenalty
-            : openedPenalty;
-      }
-    }
-    return score;
-  }
-
-  /// 本批里有多少个不同的非空值（用于判断"错开"是否有意义）
-  static int _distinctCount(
-    List<BaseRcmdVideoItemModel> items,
-    int? Function(BaseRcmdVideoItemModel) pick,
-  ) {
-    final seen = <int>{};
-    for (final item in items) {
-      final value = pick(item);
-      if (value != null) seen.add(value);
-    }
-    return seen.length;
+        return progressOfItem?.call(item) ??
+            (item.cid == null ? null : progressMs(item.cid!));
+      },
+      zoneOf: zoneOf == null ? null : (index) => zoneOf(items[index]),
+    );
   }
 
   /// 只有 app 推荐才带分区 id；web 推荐没有，按"无分区"处理

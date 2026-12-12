@@ -2,6 +2,79 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-13 播放进度 / 下载续传 / 评论过滤 / 直播重连 / 空降撤销
+
+**播放进度**
+
+- 在线与本地播放退出、切集时都写入本地进度。在线进度按 `mid:bvid#cid`
+  分账号；本地文件继续使用旧的纯 `cid` 键，下载页的进度显示与删除逻辑
+  保持兼容。
+- 5 秒保存门槛；95% 且进入片尾 60 秒视为看完，按旧行为写全长，续播时
+  归零（推荐重排仍能识别「已看完」）；普通进度夹取到片尾前 1 秒；
+  最多 4096 条，按时间淘汰。
+- 真实 Hive 落盘验证：`tool/verify_playback_hive.dart` 关闭并重新打开
+  box 模拟 App 重启，确认在线/本地进度都能读回。
+
+**历史上报**
+
+- App 通道改用 HD 身份（HD appkey/appsec/build/`android_hd`/statistics）
+  签名，与 PiliPlus 登录 access_key 的签发身份一致。此前用手机 4297
+  appkey 给 HD token 验签，`/x/v2/history/report` 恒定返回 -400。
+- cookie 通道仍优先；App 通道作为无 cookie 账号的兜底。
+- 验证：`tool/verify_history_report.dart` 离线校验参数与签名；设置
+  `BILI_ACCESS_KEY` 与 `BILI_ALLOW_HISTORY_WRITE=1` 后可做真实写历史回环。
+
+**下载续传**
+
+- 请求失败不再删除 partial 文件；仅在已有字节时发送 `Range`；206 必须
+  匹配 `Content-Range` 起点；服务器忽略 Range 返回 200 时从 0 重写；
+  416 仅在已下载字节等于 total 时判定完成；结束前校验最终长度。
+- 本地 `HttpServer` 实测 206 / 200 / 错误起点 / 416 四种响应，并校验落盘
+  字节与参考下载一致。
+
+**评论 AI 屏蔽**
+
+- 移植 bdFun 的「大肥鱼」规则：账号名、品牌词、真实 @、单字「鱼/鲸」、
+  全角标点；四档强度、三种楼中楼模式，置顶保留，默认关闭。
+- 真实 B 站热门评论 18 条实测策略可运行；其中 2 个昵称含「肥鱼」的真实
+  用户会被判定，这与 bdFun 上游规则一致，属于该规则已知的误伤面。
+
+**直播弹幕重连**
+
+- 指数退避 + jitter + 30 秒上限；75 秒无入站判定心跳超时；连接代次隔离
+  旧 socket 的回调；重连前刷新 token/host 并重新鉴权；主动 `close()`
+  不再重连。
+- 本地 WebSocket 服务实测断线重连、旧代次消息丢弃、主动关闭不重连、
+  连接失败退避。
+
+**空降撤销**
+
+- 同类片段 2 秒容差合并、任意重叠/嵌套合并；跳转前记录原位置，SnackBar
+  提供一次撤销；撤销后本次播放内该片段不再自动空降。
+- 22 项策略断言通过；真机全屏播放器里的 SnackBar 可见性与 seek 行为
+  仍需回归。
+
+**验证**
+
+- `dart.exe analyze` 0 error / 0 warning；`bas_painter` 等既有 info 保持
+  基线。
+- 运行时脚本全部 PASS：`download_resume`、`playback_progress`、
+  `playback_hive`、`comment_ai_block`、`comment_live`、`live_reconnect`、
+  `sponsor_segment`、`rcmd_fatigue`、`feed_identity`。
+- 未验证：真机播放上报、真实直播间长连、全屏空降撤销、BAS 重场景帧率。
+
+## 2026-12-13 推荐重排增加疲劳抑制与 MAX_SHIFT
+
+- 「推荐重排」新增疲劳抑制：同一 UP 连续第 2/3 次出现时惩罚递增；同一分区
+  在最近 3 条里出现 2 次时加密度惩罚。已看完/看过一部分沿用原惩罚，不重复加。
+- 新增 `MAX_SHIFT=3` 位移约束：单条上移、下移都不超过 3 位，避免首页观感突变。
+- 保守生效：先按改动前的算法计算；只有结果里真的出现同 UP 连续/分区过密时
+  才启用修正，候选顺序必须两项指标都不变差且至少一项改善才采用。
+  没有任何疲劳/多样性信号时，输出顺序与改动前逐条一致。
+- 排序算法抽到纯 Dart 的 `lib/utils/rcmd_resort_policy.dart`，`RcmdResort`
+  接口不变；`dart.exe` 可直接跑 `test/utils/rcmd_fatigue_test.dart` 与
+  `tool/verify_rcmd_fatigue.dart`，不依赖 `flutter test`。
+
 ## 2026-12-12 DoH 只用于视频域名，补齐重启提示
 
 - 修复开启「DoH 域名解析」后首页推荐、动态 `DynRed`、更新检查一起连不上：

@@ -4,6 +4,7 @@ import 'package:PiliPlus/common/widgets/custom_icon.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
+import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -95,6 +96,21 @@ List<SettingsModel> get replySettings => [
     setKey: SettingBoxKey.aiCommentFilter,
     defaultVal: false,
   ),
+  const SwitchModel(
+    title: '屏蔽疑似 AI 评论',
+    subtitle: '按「大肥鱼」规则本地过滤主楼和预览回复',
+    leading: Icon(Icons.block_outlined),
+    setKey: SettingBoxKey.aiCommentBlock,
+    defaultVal: false,
+  ),
+  NormalModel(
+    title: 'AI 评论屏蔽强度',
+    getSubtitle: () => _aiCommentBlockStrengthSubtitle(
+      Pref.aiCommentBlockStrength,
+    ),
+    leading: const Icon(Icons.tune_outlined),
+    onTap: _showAiCommentBlockStrengthDialog,
+  ),
   getBanWordModel(
     title: '评论关键词过滤',
     key: SettingBoxKey.banWordForReply,
@@ -143,6 +159,36 @@ List<SettingsModel> get replySettings => [
         .whenComplete(setState),
   ),
 ];
+
+String _aiCommentBlockStrengthSubtitle(int strength) => switch (strength) {
+  1 => '小杯：账号名 / 品牌词',
+  3 => '杀戮：单字鱼鲸与标点也过滤',
+  4 => '只屏蔽 @',
+  _ => '标准：账号名 / 品牌词 / 真实 @',
+};
+
+Future<void> _showAiCommentBlockStrengthDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final res = await showDialog<int>(
+    context: context,
+    builder: (context) => SelectDialog<int>(
+      title: 'AI 评论屏蔽强度',
+      value: Pref.aiCommentBlockStrength,
+      values: const [
+        (1, '小杯：账号名 / 品牌词'),
+        (2, '标准：再加真实 @'),
+        (3, '杀戮：再加单字鱼鲸与标点'),
+        (4, '只屏蔽 @'),
+      ],
+    ),
+  );
+  if (res != null) {
+    await GStorage.setting.put(SettingBoxKey.aiCommentBlockStrength, res);
+    setState();
+  }
+}
 
 void _showReplyLengthDialog(BuildContext context, VoidCallback setState) {
   String replyLengthLimit = ReplyItemGrpc.replyLengthLimit.toString();
