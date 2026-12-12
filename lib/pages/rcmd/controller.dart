@@ -1,5 +1,6 @@
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/home/rcmd/interest_choose.dart';
@@ -8,6 +9,7 @@ import 'package:PiliPlus/pages/common/common_controller.dart'
     show RefreshImplMixin;
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/pages/rcmd/interest_sheet.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/network/bili_app_profile.dart';
@@ -114,13 +116,19 @@ class RcmdController extends CommonListController with RefreshImplMixin {
 
   @override
   Future<LoadingState> customGetData() {
+    // PiliPlus 的登录 access_key 绑定 HD appkey（114c...）。用手机 App
+    // appkey（4297...）签名会被服务端当成未登录，首页只剩通用推荐。
+    // 因此登录状态下固定 HD 身份；App 身份只对未登录请求生效。
+    final recommendLoggedIn = Accounts.get(AccountType.recommend).isLogin;
     return switch (rcmdSource) {
       // app 接口靠 idx/flush/pull 续推，重排后必须用缓存的原始极值
       RcmdSource.app => VideoHttp.rcmdVideoListApp(
         idx: _cursor(first: _isRefresh),
         flush: _trigger.flush,
         pull: _trigger.pull,
-        profile: Pref.hdFeed ? BiliAppProfile.hd : BiliAppProfile.app,
+        profile: Pref.hdFeed || recommendLoggedIn
+            ? BiliAppProfile.hd
+            : BiliAppProfile.app,
         interestId: _interestId,
         interestResult: _interestResult,
         interestPosIds: _interestPosIds,
@@ -144,7 +152,7 @@ class RcmdController extends CommonListController with RefreshImplMixin {
     DiagLog.log(
       'rcmd.error',
       '首页推荐请求失败：${keep ? '保留旧数据' : '无旧数据 → 直接显示错误'}'
-      '（$errMsg）',
+          '（$errMsg）',
     );
     return keep;
   }
@@ -154,7 +162,10 @@ class RcmdController extends CommonListController with RefreshImplMixin {
     if (response.response case final RcmdFeedResult data) {
       final toast = data.toast;
       if (toast != null && toast.hasToast && toast.message.isNotEmpty) {
-        SmartDialog.showToast(toast.message, displayTime: const Duration(seconds: 2));
+        SmartDialog.showToast(
+          toast.message,
+          displayTime: const Duration(seconds: 2),
+        );
       }
       final interest = data.interestChoose;
       if (interest != null && !_interestShown && interest.items.isNotEmpty) {
@@ -264,7 +275,8 @@ class RcmdController extends CommonListController with RefreshImplMixin {
   }
 
   /// 本地播放进度（按 cid 存），零额外请求
-  static int? _progressOf(int cid) => GStorage.watchProgress.get(cid.toString());
+  static int? _progressOf(int cid) =>
+      GStorage.watchProgress.get(cid.toString());
 
   @override
   Future<void> onRefresh() {

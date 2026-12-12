@@ -39,7 +39,9 @@ List<SettingsModel> get recommendSettings => [
   ),
   SwitchModel(
     title: '使用 HD 推荐池',
-    subtitle: '关闭后改用手机端 appkey / UA / build 请求，推荐池与 Pad 端不同',
+    subtitle:
+        '登录状态下固定使用 HD 身份（access_key 绑定 HD appkey）；'
+        '关闭仅在未登录时切换到手机 App 身份',
     leading: const Icon(Icons.tablet_android_outlined),
     setKey: SettingBoxKey.hdFeed,
     defaultVal: true,
@@ -124,7 +126,8 @@ List<SettingsModel> get recommendSettings => [
   ),
   SwitchModel(
     title: '推荐重排',
-    subtitle: '把已关注的UP、没看过的内容往前排，已看完的往后排。'
+    subtitle:
+        '把已关注的UP、没看过的内容往前排，已看完的往后排。'
         '服务端首页主要是热门池，这一步用本地已有信号重新排序；'
         '只调整顺序，不删内容',
     leading: const Icon(Icons.swap_vert),

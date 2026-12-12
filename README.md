@@ -1,3 +1,43 @@
+> **puretaoist/PiliPlus fork**
+>
+> 本仓库是 [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)
+> 的个人 fork。上游功能保持同步，fork 侧改动集中在播放上报、推荐流、网络选线、
+> 高级弹幕和本地诊断，详细变更与验证方式见 [CHANGELOG.md](CHANGELOG.md)。
+
+## Fork 修改摘要
+
+**播放与上报**
+
+- 恢复并固定 web 心跳写历史链路，修正 `/x/v2/history/report` 返回 `code=0`
+  但进度不落库的问题。
+- 心跳补齐 `appkey`、`action_id`、`flush` 语义和签名失效重试；需要干净 App
+  身份的请求使用独立 profile，避免被账号拦截器覆盖。
+
+**首页推荐**
+
+- 推荐流重排、游标冻结、不感兴趣投放和内容偏好读写。
+- 支持 App / HD 两套推荐身份，可在设置中切换「使用 HD 推荐池」。
+- 新增兴趣选择弹层，支持性别、年龄和一级/二级兴趣。
+
+**网络**
+
+- 自动测速选线，识别并降权 PCDN、裸 IP、`os=mcdn` 和风险域名。
+- 可选 DoH 域名解析（B 站 HTTPDNS 优先，Cloudflare 兜底）。
+- 冷启动预取 IP 归属并缓存 24 小时，仅用于区域缓存，不参与风控或上报。
+
+**弹幕与评论**
+
+- 新增 BAS（mode 9）高级弹幕解析、时间轴与绘制，支持模板、串行/并行动画、
+  CSS 缓动、颜色和透明度插值。
+- 新增本地 AI 评论识别，可在设置中开启「标记疑似 AI 评论」，只提示不拦截。
+
+**界面与诊断**
+
+- Telegram 风格的按压反馈和 shared axis 页面转场试点。
+- 诊断日志统一出口，只记录异常路径，可在设置中导出。
+
+---
+
 <div align="center">
     <img width="200" height="200" src="assets/images/logo/logo.png">
 </div>

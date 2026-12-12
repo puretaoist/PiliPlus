@@ -193,7 +193,9 @@ abstract final class VideoHttp {
       'interest_result': ?interestResult,
       'interest_pos_ids': ?interestPosIds,
       // 会话上下文：冷启动且已登录=2、未登录=1、非冷启动=0
-      'login_event': isCold ? (Accounts.main.isLogin ? 2 : 1) : 0,
+      'login_event': isCold
+          ? (Accounts.get(AccountType.recommend).isLogin ? 2 : 1)
+          : 0,
       'network': 'wifi',
       'open_event': isCold ? 'cold' : 'hot',
       'player_extra_content': '{"short_edge":"1080","long_edge":"1920"}',
@@ -663,7 +665,7 @@ abstract final class VideoHttp {
     return {
       'goto': goto,
       'id': id,
-        'action_id': PageActionTracker.instance.current,
+      'action_id': PageActionTracker.instance.current,
       'reason_id': ?reasonId,
       'feedback_id': ?feedbackId,
       // 官方 app 会带上这些定位字段，缺了服务端可能无法准确归因到 UP/分区
@@ -671,7 +673,8 @@ abstract final class VideoHttp {
       if (rid != null && rid > 0) 'rid': rid,
       if (tagId != null && tagId > 0) 'tag_id': tagId,
       if (trackId != null && trackId.isNotEmpty) 'track_id': trackId,
-      if (reportData != null && reportData.isNotEmpty) 'report_data': reportData,
+      if (reportData != null && reportData.isNotEmpty)
+        'report_data': reportData,
       'is_light_panel': 'false',
       'spmid': 'tm.recommend.0.0',
       'from_spmid': 'tm.recommend.0.0',
@@ -711,7 +714,10 @@ abstract final class VideoHttp {
     // 而不传理由时抑制率只有 22%（噪声范围）。缺失理由属于调用方 bug，
     // 记一条诊断但**不阻断**请求 —— 服务端仍会接受，只是效果打折。
     if (reasonId == null && feedbackId == null) {
-      DiagLog.log('dislike.noReason', 'feedDislike 未带 reason_id/feedback_id，反馈可能不生效');
+      DiagLog.log(
+        'dislike.noReason',
+        'feedDislike 未带 reason_id/feedback_id，反馈可能不生效',
+      );
     }
     final res = await Request().get(
       Api.feedDislike,
@@ -1068,13 +1074,13 @@ abstract final class VideoHttp {
     // 触发风控（真机日志：连续 badResponse）。bbspace 的心跳同样是不带
     // cookie/referer 的干净 app 请求。
     return (_heartbeatDio ??= Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 10),
-        // 4xx（如 412 风控）也保留响应体，供日志定位
-        validateStatus: (status) => status != null,
-      ),
-    ))
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 10),
+            // 4xx（如 412 风控）也保留响应体，供日志定位
+            validateStatus: (status) => status != null,
+          ),
+        ))
         .post(
           // 正确 host 是 api.bilibili.com（bbspace BASE_URL_API 同源）；
           // 最初误写 app.bilibili.com 导致 404 page not found
@@ -1090,10 +1096,8 @@ abstract final class VideoHttp {
               'bili-http-engine': 'cronet',
               'env': 'prod',
               'buvid': AnonymousAccount().buvid,
-              'fp_local':
-                  '1111111111111111111111111111111111111111111111111111111111111111',
-              'fp_remote':
-                  '1111111111111111111111111111111111111111111111111111111111111111',
+              'fp_local': '1111111111111111111111111111111111111111111111111111111111111111',
+              'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
               'session_id': '11111111',
               // UA 里的 build/channel 必须与表单参数一致（服务端会做一致性校验）：
               // 沿用 Constants.userAgentApp 会带上旧的 build/8430300 channel/master
@@ -1115,7 +1119,7 @@ abstract final class VideoHttp {
             DiagLog.log(
               'heartbeat.fail',
               'mobileHeartBeat failed http=${res.statusCode} aid=${ctx.aid} '
-              'cid=${ctx.cid} type=${ctx.type} resp=${res.data} params=$snapshot',
+                  'cid=${ctx.cid} type=${ctx.type} resp=${res.data} params=$snapshot',
             );
           }
           return ok;
@@ -1164,15 +1168,15 @@ abstract final class VideoHttp {
       DiagLog.once(
         'history.switch',
         'reportHistory 通道切换 → ${altCookie ? 'cookie' : 'app'}'
-        '（原通道 ${useCookie ? 'cookie' : 'app'} 失败）',
+            '（原通道 ${useCookie ? 'cookie' : 'app'} 失败）',
       );
     } else {
       DiagLog.log(
         'history.bothFailed',
         'reportHistory 两条通道都失败 aid=${ctx.aid} cid=${ctx.cid} '
-        'type=${ctx.type} sub=${ctx.subType} sid=${ctx.seasonId} '
-        'epid=${ctx.epId} duration=${ctx.videoDuration} '
-        'progress=$progressValue completed=$completed',
+            'type=${ctx.type} sub=${ctx.subType} sid=${ctx.seasonId} '
+            'epid=${ctx.epId} duration=${ctx.videoDuration} '
+            'progress=$progressValue completed=$completed',
       );
     }
     return altOk;
@@ -1203,9 +1207,9 @@ abstract final class VideoHttp {
             DiagLog.log(
               'history.cookie.fail',
               'reportHistory(cookie) failed aid=${ctx.aid} cid=${ctx.cid} '
-              'type=${ctx.type} sub=${ctx.subType} sid=${ctx.seasonId} '
-              'epid=${ctx.epId} duration=${ctx.videoDuration} '
-              'progress=$progressValue resp=${res.data}',
+                  'type=${ctx.type} sub=${ctx.subType} sid=${ctx.seasonId} '
+                  'epid=${ctx.epId} duration=${ctx.videoDuration} '
+                  'progress=$progressValue resp=${res.data}',
             );
           }
           return ok;
@@ -1256,12 +1260,12 @@ abstract final class VideoHttp {
     };
     params['sign'] = _mobileSign(params);
     return (_heartbeatDio ??= Dio(
-      BaseOptions(
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 10),
-        validateStatus: (status) => status != null,
-      ),
-    ))
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 10),
+            validateStatus: (status) => status != null,
+          ),
+        ))
         .post(
           'https://api.bilibili.com/x/v2/history/report',
           data: params,
@@ -1292,8 +1296,8 @@ abstract final class VideoHttp {
             DiagLog.log(
               'history.app.fail',
               'reportHistory(app) failed http=${res.statusCode} '
-              'aid=${ctx.aid} cid=${ctx.cid} duration=${ctx.videoDuration} '
-              'progress=$progressValue resp=${res.data} params=$snapshot',
+                  'aid=${ctx.aid} cid=${ctx.cid} duration=${ctx.videoDuration} '
+                  'progress=$progressValue resp=${res.data} params=$snapshot',
             );
           }
           return ok;

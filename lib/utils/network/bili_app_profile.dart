@@ -12,7 +12,10 @@ enum BiliAppProfile {
     build: '8620300',
     mobiApp: 'android',
     statistics: '{"appId":1,"platform":3,"version":"8.62.0","abtest":""}',
-    userAgent: Constants.userAgentApp,
+    userAgent:
+        'Mozilla/5.0 BiliDroid/8.62.0 (bbcallen@gmail.com) os/android '
+        'model/android mobi_app/android build/8620300 channel/master '
+        'innerVer/8620300 osVer/15 network/2',
   ),
   hd(
     appKey: Constants.appKey,
