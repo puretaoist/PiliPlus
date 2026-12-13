@@ -2,6 +2,22 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-13 DoH 失败快速回退系统 DNS
+
+- DoH 解析改为并发：B 站 HTTPDNS 与 Cloudflare 同时查询，取先返回的非空
+  结果，整体预算 3 秒；全部失败立即返回空并回退系统 DNS，失败结果缓存
+  30 秒，期间新连接不再重复等 DoH。
+- 修正连接超时无效的问题：`Socket.startConnect` 返回的 Future 只表示
+  「开始连接」，真正的 TCP 握手在 `ConnectionTask.socket` 上。旧代码只对
+  前者做 2 秒超时，地址不可达时仍会挂到 Windows 默认的约 20 秒，播放表现
+  为卡住。现在等待 `task.socket`，超时立即 `cancel()` 并尝试下一个地址。
+- DoH 返回的地址全部连接失败时，同样记入 30 秒负缓存，后续连接直接走
+  系统 DNS。
+- 解析器拆到纯 `dart:io` 的 `lib/utils/network/doh_engine.dart`，不依赖
+  Flutter，可由脚本直接跑。`tool/verify_doh_fallback.dart` 覆盖：全部失败、
+  解析挂起、成功后缓存、黑洞地址回退、DoH 地址直连；`DOH_LIVE=1` 时额外
+  实测真实媒体域名（本机 109ms 返回节点）。
+
 ## 2026-12-13 播放进度 / 下载续传 / 评论过滤 / 直播重连 / 空降撤销
 
 **播放进度**
