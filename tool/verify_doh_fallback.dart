@@ -100,6 +100,36 @@ Future<void> _verifySuccessIsCached() async {
   );
 }
 
+Future<void> _verifyFailureBackoff() async {
+  final engine = DohEngine(
+    enabled: () => true,
+    resolveBudget: const Duration(milliseconds: 300),
+    connectBudget: const Duration(milliseconds: 600),
+    attemptTimeout: const Duration(milliseconds: 200),
+    failureTtl: const Duration(milliseconds: 50),
+  )..debugForceEnabled = true;
+  var calls = 0;
+  engine.debugResolvers = [
+    (host, budget) {
+      calls++;
+      throw const SocketException('bili doh down');
+    },
+  ];
+  const host = 'upos-sz-mirrorcos.bilivideo.com';
+
+  await engine.resolve(host);
+  _check(calls == 1, 'first resolve must attempt DoH once');
+  await Future<void>.delayed(const Duration(milliseconds: 60));
+  await engine.resolve(host);
+  _check(calls == 2, 'failure cache must expire before the retry');
+  await Future<void>.delayed(const Duration(milliseconds: 60));
+  await engine.resolve(host);
+  _check(
+    calls == 2,
+    'consecutive failures must lengthen the negative cache',
+  );
+}
+
 Future<void> _verifyConnectFallsBackToSystemDns() async {
   var accepted = 0;
   final server = await _startServer(onConnection: () => accepted++);
@@ -196,6 +226,7 @@ Future<void> main() async {
   await _verifyAllFailFallsBack();
   await _verifyHangRespectsBudget();
   await _verifySuccessIsCached();
+  await _verifyFailureBackoff();
   await _verifyConnectFallsBackToSystemDns();
   await _verifyConnectUsesDohAddress();
   if (Platform.environment['DOH_LIVE'] == '1') {

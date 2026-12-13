@@ -59,6 +59,7 @@ class DohEngine {
   final Duration failureTtl;
 
   final _cache = <String, _DnsEntry>{};
+  int _failureStreak = 0;
 
   /// 验证脚本注入点：null 时走真实网络。
   List<Future<List<InternetAddress>> Function(String host, Duration budget)>?
@@ -105,12 +106,18 @@ class DohEngine {
           ];
     final result = await _race(attempts, deadline);
     if (result.addresses.isNotEmpty) {
+      _failureStreak = 0;
       _cache[host] = result;
       return result.addresses;
     }
-    // 失败也短时缓存，避免同一域名每个连接都重试一轮 DoH 超时。
-    _cache[host] = _DnsEntry.failed(failureTtl);
-    onFailure?.call('doh.resolve.fail', 'DoH 解析失败，回退系统 DNS: $host');
+    // 失败也缓存，避免同一域名每个连接都重试一轮 DoH 超时；连续失败
+    // 时指数退避到 1 小时，坏网络下不会每 30 秒再卡一次解析预算。
+    final ttl = _recordFailure();
+    _cache[host] = _DnsEntry.failed(ttl);
+    onFailure?.call(
+      'doh.resolve.fail',
+      'DoH 解析失败，${ttl.inSeconds} 秒内回退系统 DNS: $host',
+    );
     return const [];
   }
 
@@ -152,7 +159,7 @@ class DohEngine {
     }
     if (addresses.isNotEmpty) {
       // 这批地址在本机网络下不可用，后续连接直接走系统 DNS。
-      _cache[host] = _DnsEntry.failed(failureTtl);
+      _cache[host] = _DnsEntry.failed(_recordFailure());
       onFallback?.call('doh.fallback', 'DoH 地址均不可用，回退系统 DNS: $host');
     }
     return Socket.startConnect(host, url.port);
@@ -295,6 +302,13 @@ class DohEngine {
     final left = deadline.difference(DateTime.now());
     if (left <= Duration.zero) return null;
     return left;
+  }
+
+  Duration _recordFailure() {
+    if (_failureStreak < 20) _failureStreak++;
+    final shift = (_failureStreak - 1).clamp(0, 12);
+    final millis = failureTtl.inMilliseconds * (1 << shift);
+    return Duration(milliseconds: millis > 3600000 ? 3600000 : millis);
   }
 
   _DnsEntry _entry(List<InternetAddress> addresses, int ttl) {
