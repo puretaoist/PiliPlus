@@ -2,6 +2,13 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-14 修复「选择音质」面板灰屏
+
+- `lib/pages/video/widgets/header_control.dart` 的音质列表对 `AudioItem.codecs`
+  取了非空断言。App 身份下部分音质（如杜比）不返回 `codecs`，release 构建里
+  这个异常会被渲染成灰色 ErrorWidget，看起来就是「一片灰、看不到选项」。
+  改为 `codecs == null` 时不显示副标题（与上游 9ce040daa 一致）。
+
 ## 2026-12-13 DoH 失败快速回退系统 DNS
 
 - DoH 解析改为并发：B 站 HTTPDNS 与 Cloudflare 同时查询，取先返回的非空
