@@ -22,24 +22,22 @@ class PlDanmakuController {
     this._isFileSource,
   ) : _mergeDanmaku = _plPlayerController.mergeDanmaku;
 
-  final int _cid;
-  final PlPlayerController _plPlayerController;
   final bool _mergeDanmaku;
   final bool _isFileSource;
-
   late final _isLogin = Accounts.main.isLogin;
+  final PlPlayerController _plPlayerController;
 
-  final Map<int, List<DanmakuElem>> _dmSegMap = HashMap();
-  final List<BasDanmaku> _basDanmaku = [];
+  late int _cid;
+  late final Map<int, List<DanmakuElem>> _dmSegMap = HashMap();
+  late final Set<int> _requestedSeg = HashSet();
+  List<BasDanmaku> _basDanmaku = [];
   final Set<int> _basIds = HashSet();
-  late final BasSpecialDanmaku? _specialDanmaku = _isFileSource
+  late BasSpecialDanmaku? _specialDanmaku = _isFileSource
       ? null
       : BasSpecialDanmaku(cid: _cid, aid: _plPlayerController.aid);
   int _lastSpecialCheckMs = 0;
   int _lastSpecialPositionMs = -100000;
   bool _disposed = false;
-  // 已请求的段落标记
-  late final Set<int> _requestedSeg = HashSet();
 
   List<BasDanmaku> get basDanmaku => _basDanmaku;
 
@@ -50,6 +48,20 @@ class PlDanmakuController {
     _disposed = true;
     _specialDanmaku?.dispose();
     _requestedSeg.clear();
+  }
+
+  void reset(int cid) {
+    _cid = cid;
+    _dmSegMap.clear();
+    _requestedSeg.clear();
+    _basDanmaku = [];
+    _basIds.clear();
+    _lastSpecialCheckMs = 0;
+    _lastSpecialPositionMs = -100000;
+    _specialDanmaku?.dispose();
+    _specialDanmaku = _isFileSource
+        ? null
+        : BasSpecialDanmaku(cid: _cid, aid: _plPlayerController.aid);
   }
 
   Future<void> queryDanmaku(int segmentIndex) async {

@@ -2,6 +2,23 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-15 合并上游 2.2.1 之后 25 个提交（至 d1fdfa186）
+
+- UI 重构（cc14046fe）：卡片、评论、图片查看、底部弹层等组件重写。本 fork
+  保留 `PressableScale` 按压动效、推荐归因 `trackId/reportData`、AI 评论徽标，
+  以及 BAS 高级弹幕（`BasOverlay` + `reset(cid)` 状态清理）。`PlDanmaku` 适配
+  上游新接口：去掉 `size` 与内置透明度动画，尺寸由调用方约束。
+- 工具链升级：Flutter 3.50.3 / Dart >=3.14.0 / Java 21；依赖升级
+  （`image_cropper 14`、`nativeapi 0.6.3`、`window_manager 0.7.2` 等）；新增
+  `piliplus_share`、Windows Impeller 开关、桌面 PiP 修复。
+- 音质面板修复与上游 `9ce040daa` 一致：`codecs == null` 不显示副标题，不再灰屏。
+- 上游把空降抽象方法 `seekTo` 改名为 `onSeek`，
+  `lib/pages/sponsor_block/block_mixin.dart` 的撤销逻辑同步改名。
+- 同步上游新增/删除的 patch 文件；`patch.ps1` 中 `canvas_danmaku` 按
+  `pubspec.lock` resolved-ref 精确匹配的逻辑保持不变。
+- 验证：`flutter analyze --no-pub --no-fatal-infos` 0 error / 0 warning（77 info）；
+  11 个 `tool/verify_*.dart` 全部通过；真机与 release 构建未验证。
+
 ## 2026-12-14 修复「选择音质」面板灰屏
 
 - `lib/pages/video/widgets/header_control.dart` 的音质列表对 `AudioItem.codecs`

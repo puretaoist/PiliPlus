@@ -297,7 +297,7 @@ mixin BlockMixin on GetxController {
     }
   }
 
-  Future<void>? seekTo(Duration duration);
+  Future<void>? onSeek(Duration duration);
 
   void _skipToast(SegmentModel item) {
     if (autoPlay && Pref.blockToast) {
@@ -323,7 +323,7 @@ mixin BlockMixin on GetxController {
       );
     }
     try {
-      await seekTo(Duration(milliseconds: item.segment.$2));
+      await onSeek(Duration(milliseconds: item.segment.$2));
       if (isSkip) {
         _onSkipped(item);
       } else {
@@ -378,7 +378,7 @@ mixin BlockMixin on GetxController {
     final positionMs = _skipSession.undo();
     if (positionMs == null) return;
     try {
-      await seekTo(Duration(milliseconds: positionMs));
+      await onSeek(Duration(milliseconds: positionMs));
       if (isClosed) return;
       _showBlockToast('已撤销空降');
     } catch (e) {
