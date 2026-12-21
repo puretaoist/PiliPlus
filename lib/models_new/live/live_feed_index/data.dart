@@ -1,3 +1,5 @@
+import 'package:PiliPlus/models_new/live/live_feed_index/card_data.dart';
+import 'package:PiliPlus/models_new/live/live_feed_index/card_data_list_item.dart';
 import 'package:PiliPlus/models_new/live/live_feed_index/card_list.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 
@@ -36,5 +38,21 @@ class LiveIndexData {
     }
     areaItem ??= LiveCardList.kAreaEntrance;
     hasMore = json['has_more'] as int?;
+  }
+
+  LiveIndexData.fromFallback({
+    List<CardLiveItem>? cards,
+    this.hasMore,
+    LiveCardList? areaItem,
+  }) {
+    cardList = cards
+        ?.map(
+          (item) => LiveCardList(
+            cardType: 'small_card_v1',
+            cardData: CardData(smallCardV1: item),
+          ),
+        )
+        .toList();
+    this.areaItem = areaItem ?? LiveCardList.kAreaEntrance;
   }
 }

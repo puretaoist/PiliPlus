@@ -10,6 +10,7 @@ import 'package:PiliPlus/models_new/dynamic/dyn_mention/item.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/pages/common/reply/fold/reply_fold_mixin.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
+import 'package:PiliPlus/pages/video/reply/local_comment_block_adapter.dart';
 import 'package:PiliPlus/pages/video/reply_new/view.dart';
 import 'package:PiliPlus/pages/video/reply_reply/tree.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
@@ -68,7 +69,14 @@ class VideoReplyReplyController extends ReplyController
 
   @override
   List<ReplyInfo>? getDataList(response) {
-    return dialog != null ? response.replies : response.root.replies;
+    final List<ReplyInfo>? list = dialog != null
+        ? response.replies
+        : response.root.replies;
+    if (list == null) return null;
+    return filterLocalCommentBlockOrKeepPage(
+      list,
+      Pref.localCommentBlockRules,
+    );
   }
 
   @override

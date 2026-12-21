@@ -1,4 +1,5 @@
-import 'dart:async' show Timer, StreamSubscription;
+import 'dart:async'
+    show Future, StreamSubscription, Timer, scheduleMicrotask, unawaited;
 import 'dart:convert' show jsonDecode;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
@@ -37,11 +38,14 @@ import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
+import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/extension/rx_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
+import 'package:PiliPlus/utils/live_cdn_health_store.dart';
+import 'package:PiliPlus/utils/live_danmaku_batch.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -94,6 +98,15 @@ class LiveRoomController extends GetxController
   int roomId = Get.arguments;
   @override
   final plPlayerController = PlPlayerController.getInstance(isLive: true);
+  String _liveNetworkBucket = 'other';
+  final Set<int> _triedLiveUrlIndices = {};
+  int _liveAttemptToken = 0;
+  String? _liveAttemptUrl;
+  Stopwatch? _liveAttemptStopwatch;
+  bool _liveAttemptRecorded = false;
+  bool _liveAttemptFailureScheduled = false;
+  Worker? _livePlaybackHealthyWorker;
+  Worker? _livePlaybackErrorWorker;
 
   void startService({bool startTrace = true, bool startDM = true}) {
     _startLiveTimeTimer();
@@ -110,6 +123,14 @@ class LiveRoomController extends GetxController
   @override
   void onInit() {
     super.onInit();
+    _livePlaybackHealthyWorker = ever<int>(
+      plPlayerController.livePlaybackHealthyTick,
+      (_) => _recordLivePlaybackSuccess(),
+    );
+    _livePlaybackErrorWorker = ever<int>(
+      plPlayerController.livePlaybackErrorTick,
+      (_) => _handleLivePlaybackError(),
+    );
     Future.wait(
       [queryLiveUrl(autoFullScreenFlag: true), queryLiveInfoH5()],
     ).whenComplete(_initLiveTraceIfNeeded);
@@ -135,10 +156,14 @@ class LiveRoomController extends GetxController
   }
 
   Future<void> queryLiveUrl({bool autoFullScreenFlag = false}) async {
+    final isWifi = await ConnectivityUtils.isWiFi;
+    _liveNetworkBucket = LiveCdnHealthStore.networkBucket(
+      isWifi: isWifi,
+      isMobile: PlatformUtils.isMobile,
+    );
+    _triedLiveUrlIndices.clear();
     currentQn.value ??= .fromCode(
-      await ConnectivityUtils.isWiFi
-          ? Pref.liveQuality
-          : Pref.liveQualityCellular,
+      isWifi ? Pref.liveQuality : Pref.liveQualityCellular,
     );
     final res = await LiveHttp.liveRoomInfo(
       roomId: roomId,
@@ -224,11 +249,11 @@ class LiveRoomController extends GetxController
     int formatIndex = 0,
     int codecIndex = 0,
     int liveUrlIndex = 0,
+    bool manualSelection = false,
   }) {
     this.streamIndex = streamIndex;
     this.formatIndex = formatIndex;
     this.codecIndex = codecIndex;
-    this.liveUrlIndex = liveUrlIndex;
 
     final CodecItem item = stream
         .getOrFirst(streamIndex)
@@ -236,11 +261,149 @@ class LiveRoomController extends GetxController
         .getOrFirst(formatIndex)
         .codec
         .getOrFirst(codecIndex);
+    final urls = [
+      for (final urlInfo in item.urlInfo)
+        urlInfo.host + item.baseUrl + urlInfo.extra,
+    ];
+    var selectedIndex = liveUrlIndex;
+    if (urls.isNotEmpty) {
+      if (selectedIndex < 0 || selectedIndex >= urls.length) {
+        selectedIndex = 0;
+      }
+      if (manualSelection) {
+        _triedLiveUrlIndices.clear();
+        LiveCdnHealthStore.setPreferredUrl(urls[selectedIndex]);
+      } else if (VideoUtils.liveCdnUrl == null && urls.length > 1) {
+        final ranked = LiveCdnHealthStore.rankIndices(
+          urls,
+          bucket: _liveNetworkBucket,
+        );
+        for (final index in ranked) {
+          if (_triedLiveUrlIndices.contains(index)) continue;
+          selectedIndex = index;
+          break;
+        }
+      }
+    }
+    liveUrlIndex = selectedIndex;
+    this.liveUrlIndex = selectedIndex;
+
     acceptQnList = item.acceptQn;
     // 以服务端返回的码率为准
     currentQn.value = item.currentQn;
-    videoUrl = VideoUtils.getLiveCdnUrl(item, index: liveUrlIndex);
-    return playerInit()?.whenComplete(_startSizeSub);
+    videoUrl = VideoUtils.getLiveCdnUrl(item, index: selectedIndex);
+    _liveAttemptToken++;
+    _liveAttemptUrl = videoUrl;
+    _liveAttemptStopwatch = Stopwatch()..start();
+    _liveAttemptRecorded = false;
+    _liveAttemptFailureScheduled = false;
+    final initFuture = playerInit();
+    if (initFuture == null) return null;
+
+    _triedLiveUrlIndices.add(selectedIndex);
+    return initFuture.whenComplete(_startSizeSub);
+  }
+
+  void _recordLivePlaybackSuccess() {
+    if (isClosed || _liveAttemptRecorded) return;
+    final url = _liveAttemptUrl;
+    if (url == null) return;
+    _liveAttemptStopwatch?.stop();
+    LiveCdnHealthStore.recordSuccess(
+      url: url,
+      bucket: _liveNetworkBucket,
+      latencyMs: math.max(
+        1,
+        _liveAttemptStopwatch?.elapsedMilliseconds ?? 1,
+      ),
+    );
+    _liveAttemptRecorded = true;
+  }
+
+  void _handleLivePlaybackError() {
+    if (isClosed || _liveAttemptFailureScheduled) return;
+    _liveAttemptFailureScheduled = true;
+    final url = _liveAttemptUrl;
+    if (url != null) {
+      LiveCdnHealthStore.recordFailure(
+        url: url,
+        bucket: _liveNetworkBucket,
+      );
+    }
+    _scheduleLiveUrlRecovery(_liveAttemptToken);
+  }
+
+  void _scheduleLiveUrlRecovery(int attemptToken) {
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        if (attemptToken != _liveAttemptToken || isClosed || stream.isEmpty) {
+          return;
+        }
+        if (VideoUtils.liveCdnUrl != null) {
+          _scheduleLivePlaybackRefresh(attemptToken);
+          return;
+        }
+        final item = stream
+            .getOrFirst(streamIndex)
+            .format
+            .getOrFirst(formatIndex)
+            .codec
+            .getOrFirst(codecIndex);
+        final urls = [
+          for (final urlInfo in item.urlInfo)
+            urlInfo.host + item.baseUrl + urlInfo.extra,
+        ];
+        if (urls.isEmpty) return;
+        final ranked = LiveCdnHealthStore.rankIndices(
+          urls,
+          bucket: _liveNetworkBucket,
+        );
+        var nextIndex = -1;
+        for (final index in ranked) {
+          if (_triedLiveUrlIndices.contains(index)) continue;
+          if (LiveCdnHealthStore.isHostCooling(
+            urls[index],
+            bucket: _liveNetworkBucket,
+          )) {
+            continue;
+          }
+          nextIndex = index;
+          break;
+        }
+        if (nextIndex < 0) {
+          for (final index in ranked) {
+            if (_triedLiveUrlIndices.contains(index)) continue;
+            nextIndex = index;
+            break;
+          }
+        }
+        if (nextIndex < 0) {
+          _scheduleLivePlaybackRefresh(attemptToken);
+          return;
+        }
+        DiagLog.log(
+          'live.cdn.fallback',
+          'switch live cdn index=$nextIndex host=${urls[nextIndex]}',
+        );
+        initLiveUrl(
+          streamIndex: streamIndex,
+          formatIndex: formatIndex,
+          codecIndex: codecIndex,
+          liveUrlIndex: nextIndex,
+        );
+      }),
+    );
+  }
+
+  void _scheduleLivePlaybackRefresh(int attemptToken) {
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      if (attemptToken != _liveAttemptToken || isClosed) return;
+      _triedLiveUrlIndices.clear();
+      _liveAttemptStopwatch = Stopwatch()..start();
+      _liveAttemptRecorded = false;
+      _liveAttemptFailureScheduled = false;
+      unawaited(plPlayerController.refreshPlayer());
+    });
   }
 
   Future<void> queryLiveInfoH5() async {
@@ -286,6 +449,8 @@ class LiveRoomController extends GetxController
 
   @override
   void onClose() {
+    _livePlaybackHealthyWorker?.dispose();
+    _livePlaybackErrorWorker?.dispose();
     stopService();
     super.onClose();
   }

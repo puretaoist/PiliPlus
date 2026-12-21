@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
+import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/sponsor_block_api.dart';
@@ -9,6 +10,8 @@ import 'package:PiliPlus/models/common/sponsor_block/post_segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/models_new/sponsor_block/user_info.dart';
+import 'package:PiliPlus/utils/diag_log.dart';
+import 'package:PiliPlus/utils/sponsor_block_request_policy.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:dio/dio.dart';
@@ -16,7 +19,24 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 
 /// https://github.com/hanydd/BilibiliSponsorBlock/wiki/API
 abstract final class SponsorBlock {
+  static const String _backupBlockServer = 'https://bsb.mugendaimewtype.com';
+
   static String get blockServer => Pref.blockServer;
+  static final _readRouter = SponsorBlockServerRouter();
+  static final _skipSegmentsCache =
+      SponsorBlockResponseCache<List<SegmentItemModel>>(
+        maxEntries: sponsorBlockCacheLimit,
+        segmentsTtlMs: sponsorBlockSegmentsTtlMs,
+        emptyTtlMs: sponsorBlockEmptyTtlMs,
+      );
+  static final _skipSegmentsResolver =
+      SponsorBlockReadResolver<List<SegmentItemModel>>(
+        router: _readRouter,
+        cache: _skipSegmentsCache,
+        defaultPrimaryServer: HttpString.sponsorBlockBaseUrl,
+        defaultBackupServer: _backupBlockServer,
+      );
+
   static final options = Options(
     followRedirects: true,
     // https://github.com/hanydd/BilibiliSponsorBlock/wiki/API#1-%E5%85%AC%E7%94%A8%E5%8F%82%E6%95%B0
@@ -51,28 +71,155 @@ abstract final class SponsorBlock {
     return Error(statusMessage, code: res.statusCode);
   }
 
-  static String _api(String url) => '$blockServer/api/$url';
+  static String _apiOn(String server, String url) =>
+      '${normalizeSponsorBlockServer(server)}/api/$url';
+
+  static String _api(String url) => _apiOn(blockServer, url);
 
   static Future<LoadingState<List<SegmentItemModel>>> getSkipSegments({
     required String bvid,
     required int cid,
   }) async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.skipSegments),
-      queryParameters: {
-        'videoID': bvid,
-        'cid': cid,
-      },
-      options: options,
+    final primary = normalizeSponsorBlockServer(blockServer);
+    try {
+      final result = await _skipSegmentsResolver.load(
+        primaryServer: primary,
+        bvid: bvid,
+        cid: cid,
+        fetch: (server, cached) =>
+            _fetchSkipSegments(server, bvid, cid, cached),
+      );
+      if (result.server != primary) {
+        DiagLog.once(
+          'sponsor.fallback',
+          'SponsorBlock 主节点不可用，已回退到 ${result.server}',
+        );
+      }
+      return Success(_copySegments(result.value));
+    } on SponsorBlockFetchFailure catch (failure) {
+      DiagLog.log(
+        'sponsor.fail',
+        'SponsorBlock 读取失败 bvid=$bvid cid=$cid '
+            'code=${failure.statusCode}: ${failure.message}',
+      );
+      return Error(failure.message, code: failure.statusCode);
+    }
+  }
+
+  static Future<SponsorBlockFetchResult<List<SegmentItemModel>>>
+  _fetchSkipSegments(
+    String server,
+    String bvid,
+    int cid,
+    SponsorBlockCachedResponse<List<SegmentItemModel>>? cached,
+  ) async {
+    final headers = <String, dynamic>{...?options.headers};
+    if (cached?.etag case final etag?) {
+      headers['If-None-Match'] = etag;
+    }
+    final requestOptions = Options(
+      followRedirects: true,
+      headers: headers.isEmpty ? null : headers,
+      validateStatus: (status) => true,
     );
 
-    if (res.statusCode == 200) {
-      if (res.data case final List list) {
-        return Success(list.map((i) => SegmentItemModel.fromJson(i)).toList());
-      }
+    late Response<dynamic> res;
+    try {
+      res = await Request().get(
+        _apiOn(server, SponsorBlockApi.skipSegments),
+        queryParameters: {
+          'videoID': bvid,
+          'cid': cid,
+        },
+        options: requestOptions,
+      );
+    } on DioException catch (error) {
+      final response = error.response;
+      final statusCode = response?.statusCode;
+      final errorMessage = response == null
+          ? error.message ?? error.toString()
+          : getErrMsg(response).errMsg ?? error.message ?? error.toString();
+      throw SponsorBlockFetchFailure(
+        errorMessage,
+        statusCode: statusCode,
+        retryable:
+            statusCode == null ||
+            classifySponsorBlockReadStatus(statusCode) ==
+                SponsorBlockReadStatus.retryableFailure,
+        cause: error,
+      );
     }
-    return getErrMsg(res);
+
+    final statusCode = res.statusCode ?? -1;
+    final status = classifySponsorBlockReadStatus(statusCode);
+    switch (status) {
+      case SponsorBlockReadStatus.ok:
+        final list = res.data;
+        if (list is! List) {
+          final error = getErrMsg(res);
+          throw SponsorBlockFetchFailure(
+            error.errMsg ?? 'SponsorBlock 响应格式错误',
+            statusCode: statusCode,
+            retryable: true,
+          );
+        }
+        try {
+          final segments = <SegmentItemModel>[];
+          for (final item in list) {
+            if (item is! Map) {
+              throw const FormatException('片段不是 JSON 对象');
+            }
+            segments.add(
+              SegmentItemModel.fromJson(Map<String, dynamic>.from(item)),
+            );
+          }
+          return SponsorBlockFetched(
+            segments,
+            empty: segments.isEmpty,
+            etag: res.headers.value('etag'),
+            cacheable: _isCacheable(res),
+          );
+        } catch (error) {
+          throw SponsorBlockFetchFailure(
+            'SponsorBlock 响应格式错误：$error',
+            statusCode: statusCode,
+            retryable: true,
+            cause: error,
+          );
+        }
+      case SponsorBlockReadStatus.notModified:
+        return SponsorBlockNotModified(
+          etag: res.headers.value('etag'),
+          cacheable: _isCacheable(res),
+        );
+      case SponsorBlockReadStatus.empty:
+        return SponsorBlockFetched(
+          const [],
+          empty: true,
+          etag: res.headers.value('etag'),
+          cacheable: _isCacheable(res),
+        );
+      case SponsorBlockReadStatus.retryableFailure:
+      case SponsorBlockReadStatus.permanentFailure:
+        final error = getErrMsg(res);
+        throw SponsorBlockFetchFailure(
+          error.errMsg ?? 'SponsorBlock 请求失败（HTTP $statusCode）',
+          statusCode: statusCode,
+          retryable: status == SponsorBlockReadStatus.retryableFailure,
+        );
+    }
   }
+
+  static bool _isCacheable(Response<dynamic> res) {
+    final cacheControl = res.headers.value('cache-control');
+    return cacheControl == null ||
+        !cacheControl.toLowerCase().contains('no-store');
+  }
+
+  static List<SegmentItemModel> _copySegments(List<SegmentItemModel> items) =>
+      items
+          .map((item) => SegmentItemModel.fromNormalizedJson(item.toJson()))
+          .toList();
 
   static Future<LoadingState<void>> voteOnSponsorTime({
     required String uuid,

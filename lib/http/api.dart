@@ -791,10 +791,16 @@ abstract final class Api {
   static const String liveSecondList =
       '${HttpString.liveBaseUrl}/xlive/app-interface/v2/second/getList';
 
+  static const String liveWebSecondList =
+      '${HttpString.liveBaseUrl}/xlive/web-interface/v1/second/getList';
+
   static const String msgSetNotice = '/x/msgfeed/notice';
 
   static const String liveAreaList =
       '${HttpString.liveBaseUrl}/xlive/app-interface/v2/index/getAreaList';
+
+  static const String liveWebAreaList =
+      '${HttpString.liveBaseUrl}/room/v1/Area/getList';
 
   static const String liveRoomAreaList =
       '${HttpString.liveBaseUrl}/room/v1/Area/getList';

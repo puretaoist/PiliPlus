@@ -37,6 +37,7 @@ import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
+import 'package:PiliPlus/utils/local_comment_block.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -463,14 +464,38 @@ abstract final class Pref {
   static bool get hdFeed =>
       _setting.get(SettingBoxKey.hdFeed, defaultValue: true);
 
-  static bool get aiCommentFilter =>
-      _setting.get(SettingBoxKey.aiCommentFilter, defaultValue: false);
+  static LocalCommentBlockRules get localCommentBlockRules =>
+      LocalCommentBlockRules(
+        authors: _localCommentLines(SettingBoxKey.localCommentBlockAuthors),
+        nicknames: _localCommentLines(
+          SettingBoxKey.localCommentBlockNicknames,
+        ),
+        exactNicknames: _localCommentLines(
+          SettingBoxKey.localCommentBlockExactNicknames,
+        ),
+        keywords: _localCommentLines(
+          SettingBoxKey.localCommentBlockKeywords,
+        ),
+        mentionMode: LocalCommentMentionMode.fromValue(
+          _setting.get(
+            SettingBoxKey.localCommentBlockMentionMode,
+            defaultValue: 0,
+          ),
+        ),
+        pureEmotionOnly: _setting.get(
+          SettingBoxKey.localCommentBlockPureEmotion,
+          defaultValue: false,
+        ),
+      );
 
-  static bool get aiCommentBlock =>
-      _setting.get(SettingBoxKey.aiCommentBlock, defaultValue: false);
-
-  static int get aiCommentBlockStrength =>
-      _setting.get(SettingBoxKey.aiCommentBlockStrength, defaultValue: 2);
+  static Set<String> _localCommentLines(String key) => {
+    for (final line
+        in _setting
+            .get(key, defaultValue: '')
+            .toString()
+            .split(RegExp(r'[\r\n]+')))
+      if (line.trim().isNotEmpty) line.trim(),
+  };
 
   static bool get autoUpdate =>
       _setting.get(SettingBoxKey.autoUpdate, defaultValue: true);
@@ -866,6 +891,9 @@ abstract final class Pref {
 
   static double get bufferSec =>
       _setting.get(SettingBoxKey.bufferSec, defaultValue: 16.0);
+
+  static bool get adaptiveBuffer =>
+      _setting.get(SettingBoxKey.adaptiveBuffer, defaultValue: false);
 
   /// 直播流前向缓冲区大小（MB），0 表示跟随 [bufferSize] 的两倍
   static double get liveBufferSize =>

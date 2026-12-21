@@ -9,6 +9,14 @@ mixin _LiveDMStreamMixin
         _LiveBlockMixin {
   LiveMessageStream? _msgStream;
   LiveMessageStream? get msgStream => _msgStream;
+  final LiveDanmakuBatch<
+    ({
+      DanmakuMsg msg,
+      DanmakuContentItem<DanmakuExtra>? item,
+      bool show,
+    })
+  >
+  _pendingDanmaku = LiveDanmakuBatch();
 
   late final RxString title = ''.obs;
   late final RxnString onlineCount = RxnString();
@@ -77,6 +85,43 @@ mixin _LiveDMStreamMixin
     messages.addOnly(msg);
   }
 
+  void _queueDanmaku(
+    DanmakuMsg msg,
+    DanmakuContentItem<DanmakuExtra>? item,
+  ) {
+    if (_pendingDanmaku.add((
+      msg: msg,
+      item: item,
+      show: plPlayerController.showDanmaku,
+    ))) {
+      scheduleMicrotask(_flushPendingDanmaku);
+    }
+  }
+
+  void _flushPendingDanmaku() {
+    final pending = _pendingDanmaku.take();
+    if (pending.isEmpty || isClosed) return;
+    _trimDm();
+    for (final entry in pending) {
+      if (!entry.show) continue;
+      if (entry.item != null &&
+          plPlayerController.enableShowLiveDanmaku.value) {
+        danmakuController?.addDanmaku(entry.item!);
+      }
+    }
+    final incoming = [for (final entry in pending) entry.msg];
+    if (pending.any((entry) => entry.show) &&
+        autoScroll &&
+        !disableAutoScroll.value) {
+      messages
+        ..addAllOnly(incoming)
+        ..refresh();
+      scrollToBottom();
+    } else {
+      messages.addAllOnly(incoming);
+    }
+  }
+
   @pragma('vm:notify-debugger-on-exception')
   void _danmakuListener(dynamic obj) {
     try {
@@ -115,7 +160,7 @@ mixin _LiveDMStreamMixin
               name: extra['reply_uname'],
             );
           }
-          addDm(
+          _queueDanmaku(
             DanmakuMsg(
               name: name,
               text: msg,
@@ -210,6 +255,7 @@ mixin _LiveDMStreamMixin
   }
 
   void stopLiveMsgStream() {
+    _flushPendingDanmaku();
     _msgStream?.close();
     _msgStream = null;
   }

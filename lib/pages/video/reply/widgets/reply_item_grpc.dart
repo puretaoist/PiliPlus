@@ -38,10 +38,10 @@ import 'package:PiliPlus/pages/video/reply/widgets/reply_threaded_indent_box.dar
 import 'package:PiliPlus/pages/video/reply/widgets/zan_grpc.dart';
 import 'package:PiliPlus/pages/video/reply_reply/tree.dart';
 import 'package:PiliPlus/utils/accounts.dart';
-import 'package:PiliPlus/utils/ai_comment_detector.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/color_utils.dart';
+import 'package:PiliPlus/utils/comment_text_decoder.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
@@ -395,32 +395,6 @@ class ReplyItemGrpc extends StatelessWidget {
     );
   }
 
-  Widget? _buildAiCommentBadge() {
-    if (!Pref.aiCommentFilter) return null;
-    final memberV2 = replyItem.memberV2;
-    final verdict = AiCommentDetector.judgeComment(
-      name: memberV2.basic.name,
-      content: replyItem.content.message,
-      level: memberV2.basic.level.toInt(),
-      hasVerify: memberV2.official.verifyType > 0,
-      vip: memberV2.vip.status.toInt(),
-      isReply: replyLevel != 0,
-      mid: replyItem.mid.toInt(),
-      upMid: upMid?.toInt() ?? 0,
-    );
-    if (!verdict.isSuspect) return null;
-    return Tooltip(
-      message: verdict.topReason ?? '疑似 AI 评论',
-      child: PBadge(
-        text: verdict.isFish ? 'AI' : 'AI?',
-        size: .small,
-        isStack: false,
-        fontSize: 9,
-        type: .error,
-      ),
-    );
-  }
-
   void _toUserPage() => Get.toNamed('/member?mid=${replyItem.mid}');
   Widget _buildHeader(BuildContext context, ColorScheme colorScheme) {
     final memberV2 = replyItem.memberV2;
@@ -487,7 +461,6 @@ class ReplyItemGrpc extends StatelessWidget {
             const PBadge(text: 'UP', size: .small, isStack: false, fontSize: 9)
           else if (GlobalData().showMedal && memberV2.hasMedal())
             _buildFansMedal(memberV2.medal),
-          ?_buildAiCommentBadge(),
         ],
       ),
       ctime: Text.rich(
@@ -925,7 +898,7 @@ class ReplyItemGrpc extends StatelessWidget {
     }
 
     // 分割文本并处理每个部分
-    content.message.splitMapJoin(
+    decodeCommentText(content.message).splitMapJoin(
       pattern,
       onMatch: (Match match) {
         String matchStr = match[0]!;
@@ -1104,7 +1077,7 @@ class ReplyItemGrpc extends StatelessWidget {
     required VoidCallback? onDelete,
     required bool isSubReply,
   }) {
-    late final message = item.content.message;
+    late final message = decodeCommentText(item.content.message);
     final ownerMid = Int64(Accounts.main.mid);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;

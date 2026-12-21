@@ -30,6 +30,8 @@ import 'package:PiliPlus/models_new/live/live_trace/data.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
+import 'package:PiliPlus/utils/diag_log.dart';
+import 'package:PiliPlus/utils/live_api_fallback_policy.dart';
 import 'package:PiliPlus/utils/live_trace_utils.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
 import 'package:dio/dio.dart';
@@ -221,30 +223,82 @@ abstract final class LiveHttp {
       'statistics': Constants.statisticsApp,
     };
     AppSign.appSign(params);
-    final res = await Request().get(
-      Api.liveFeedIndex,
-      queryParameters: params,
-      options: Options(
-        headers: {
-          'buvid': recommend.buvid,
-          'fp_local': '1111111111111111111111111111111111111111111111111111111111111111',
-          'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
-          'session_id': '11111111',
-          'env': 'prod',
-          'app-key': 'android',
-          'User-Agent': Constants.userAgentApp,
-          'x-bili-trace-id': Constants.traceId,
-          'x-bili-aurora-eid': '',
-          'x-bili-aurora-zone': '',
-          'bili-http-engine': 'cronet',
-        },
-      ),
-    );
-    if (res.data['code'] == 0) {
-      return Success(LiveIndexData.fromJson(res.data['data']));
-    } else {
-      return Error(res.data['message']);
+    LoadingState<LiveIndexData> primary;
+    try {
+      final res = await Request().get(
+        Api.liveFeedIndex,
+        queryParameters: params,
+        options: Options(
+          headers: {
+            'buvid': recommend.buvid,
+            'fp_local': '1111111111111111111111111111111111111111111111111111111111111111',
+            'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
+            'session_id': '11111111',
+            'env': 'prod',
+            'app-key': 'android',
+            'User-Agent': Constants.userAgentApp,
+            'x-bili-trace-id': Constants.traceId,
+            'x-bili-aurora-eid': '',
+            'x-bili-aurora-zone': '',
+            'bili-http-engine': 'cronet',
+          },
+        ),
+      );
+      if (res.data['code'] == 0) {
+        primary = Success(
+          LiveIndexData.fromJson(
+            Map<String, dynamic>.from(res.data['data'] as Map),
+          ),
+        );
+      } else {
+        primary = Error(res.data['message']);
+      }
+    } catch (error) {
+      primary = Error(error.toString());
     }
+
+    final primaryData = primary.dataOrNull;
+    if (!shouldFallbackLiveFeed(
+      appSuccess: primaryData != null,
+      moduleSelect: moduleSelect,
+      hasCards: primaryData?.cardList?.isNotEmpty ?? false,
+      hasTopContent:
+          primaryData?.followItem != null ||
+          (primaryData?.areaItem?.cardData?.areaEntranceV3?.list?.isNotEmpty ??
+              false),
+    )) {
+      return primary;
+    }
+
+    if (moduleSelect) {
+      DiagLog.log(
+        'live.feed.fallback',
+        'feed moduleSelect failed, use static area entrance',
+      );
+      return Success(LiveIndexData.fromFallback(hasMore: 0));
+    }
+
+    final web = await _fetchWebLiveList(page: pn);
+    if (web != null && web.cards.isNotEmpty) {
+      final second = LiveSecondData.fromJson({
+        'count': web.count,
+        'list': web.cards,
+      });
+      final hasMore = web.count > 0
+          ? (web.count > pn * 20 ? 1 : 0)
+          : ((second.cardList?.length ?? 0) >= 20 ? 1 : 0);
+      DiagLog.log(
+        'live.feed.fallback',
+        'feed app failed/empty, use web list count=${web.count} page=$pn',
+      );
+      return Success(
+        LiveIndexData.fromFallback(
+          cards: second.cardList,
+          hasMore: hasMore,
+        ),
+      );
+    }
+    return primary;
   }
 
   static Future<LoadingState<LiveFollowData>> liveFollow(int page) async {
@@ -299,30 +353,72 @@ abstract final class LiveHttp {
       'statistics': Constants.statisticsApp,
     };
     AppSign.appSign(params);
-    final res = await Request().get(
-      Api.liveSecondList,
-      queryParameters: params,
-      options: Options(
-        headers: {
-          'buvid': recommend.buvid,
-          'fp_local': '1111111111111111111111111111111111111111111111111111111111111111',
-          'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
-          'session_id': '11111111',
-          'env': 'prod',
-          'app-key': 'android',
-          'User-Agent': Constants.userAgentApp,
-          'x-bili-trace-id': Constants.traceId,
-          'x-bili-aurora-eid': '',
-          'x-bili-aurora-zone': '',
-          'bili-http-engine': 'cronet',
-        },
-      ),
-    );
-    if (res.data['code'] == 0) {
-      return Success(LiveSecondData.fromJson(res.data['data']));
-    } else {
-      return Error(res.data['message']);
+    LoadingState<LiveSecondData> primary;
+    try {
+      final res = await Request().get(
+        Api.liveSecondList,
+        queryParameters: params,
+        options: Options(
+          headers: {
+            'buvid': recommend.buvid,
+            'fp_local': '1111111111111111111111111111111111111111111111111111111111111111',
+            'fp_remote': '1111111111111111111111111111111111111111111111111111111111111111',
+            'session_id': '11111111',
+            'env': 'prod',
+            'app-key': 'android',
+            'User-Agent': Constants.userAgentApp,
+            'x-bili-trace-id': Constants.traceId,
+            'x-bili-aurora-eid': '',
+            'x-bili-aurora-zone': '',
+            'bili-http-engine': 'cronet',
+          },
+        ),
+      );
+      if (res.data['code'] == 0) {
+        primary = Success(
+          LiveSecondData.fromJson(
+            Map<String, dynamic>.from(res.data['data'] as Map),
+          ),
+        );
+      } else {
+        primary = Error(res.data['message']);
+      }
+    } catch (error) {
+      primary = Error(error.toString());
     }
+
+    final primaryData = primary.dataOrNull;
+    final count = primaryData?.count;
+    final isPastKnownEnd =
+        count != null && count > 0 && (pn - 1) * 20 >= count;
+    if (isPastKnownEnd ||
+        !shouldFallbackLiveSecondList(
+          appSuccess: primaryData != null,
+          hasCards: primaryData?.cardList?.isNotEmpty ?? false,
+        )) {
+      return primary;
+    }
+
+    final web = await _fetchWebLiveList(
+      page: pn,
+      areaId: areaId,
+      parentAreaId: parentAreaId,
+      sortType: sortType,
+    );
+    if (web != null && web.cards.isNotEmpty) {
+      DiagLog.log(
+        'live.list.fallback',
+        'second list app failed/empty, use web list '
+            'page=$pn area=$areaId parent=$parentAreaId',
+      );
+      return Success(
+        LiveSecondData.fromJson({
+          'count': web.count,
+          'list': web.cards,
+        }),
+      );
+    }
+    return primary;
   }
 
   static Future<LoadingState<List<AreaList>?>> liveAreaList() async {
@@ -341,19 +437,44 @@ abstract final class LiveHttp {
       'statistics': Constants.statisticsApp,
     };
     AppSign.appSign(params);
-    final res = await Request().get(
-      Api.liveAreaList,
-      queryParameters: params,
-    );
-    if (res.data['code'] == 0) {
-      return Success(
-        (res.data['data']?['list'] as List?)
-            ?.map((e) => AreaList.fromJson(e))
-            .toList(),
+    LoadingState<List<AreaList>?> primary;
+    try {
+      final res = await Request().get(
+        Api.liveAreaList,
+        queryParameters: params,
       );
-    } else {
-      return Error(res.data['message']);
+      if (res.data['code'] == 0) {
+        primary = Success(
+          (res.data['data']?['list'] as List?)
+              ?.map((e) => AreaList.fromJson(e))
+              .toList(),
+        );
+      } else {
+        primary = Error(res.data['message']);
+      }
+    } catch (error) {
+      primary = Error(error.toString());
     }
+
+    final primaryData = primary.dataOrNull;
+    if (!shouldFallbackLiveAreaList(
+      appSuccess: primaryData != null,
+      hasAreas: primaryData?.isNotEmpty ?? false,
+    )) {
+      return primary;
+    }
+
+    final areas = await _fetchWebAreaItems();
+    if (areas != null && areas.isNotEmpty) {
+      DiagLog.log(
+        'live.area.fallback',
+        'area list app failed/empty, use web root areas=${areas.length}',
+      );
+      return Success([
+        AreaList(name: '全部', areaList: areas),
+      ]);
+    }
+    return primary;
   }
 
   static Future<LoadingState<List<AreaItem>>> getLiveFavTag() async {
@@ -442,16 +563,102 @@ abstract final class LiveHttp {
       'statistics': Constants.statisticsApp,
     };
     AppSign.appSign(params);
-    final res = await Request().get(
-      Api.liveRoomAreaList,
-      queryParameters: params,
-    );
-    if (res.data['code'] == 0) {
-      return Success(
-        (res.data['data'] as List?)?.map((e) => AreaItem.fromJson(e)).toList(),
+    LoadingState<List<AreaItem>?> primary;
+    try {
+      final res = await Request().get(
+        Api.liveRoomAreaList,
+        queryParameters: params,
       );
-    } else {
-      return Error(res.data['message']);
+      if (res.data['code'] == 0) {
+        primary = Success(
+          (res.data['data'] as List?)
+              ?.map((e) => AreaItem.fromJson(e))
+              .toList(),
+        );
+      } else {
+        primary = Error(res.data['message']);
+      }
+    } catch (error) {
+      primary = Error(error.toString());
+    }
+    final primaryData = primary.dataOrNull;
+    if (primaryData != null && primaryData.isNotEmpty) {
+      return primary;
+    }
+
+    try {
+      final res = await Request().get(
+        Api.liveRoomAreaList,
+        queryParameters: {'parent_id': parentid},
+      );
+      final data = res.data['data'];
+      if (res.data['code'] == 0 && data is List && data.isNotEmpty) {
+        DiagLog.log(
+          'live.area-list.fallback',
+          'room area list app-signed failed, use plain web parent=$parentid',
+        );
+        return Success(
+          data
+              .map((e) => AreaItem.fromJson(e as Map<String, dynamic>))
+              .toList(),
+        );
+      }
+    } catch (_) {}
+    return primary;
+  }
+
+  static Future<LiveWebListPayload?> _fetchWebLiveList({
+    required int page,
+    Object? areaId,
+    Object? parentAreaId,
+    String? sortType,
+  }) async {
+    final params = {
+      'platform': 'web',
+      'parent_area_id': (parentAreaId ?? 0).toString(),
+      'area_id': (areaId ?? 0).toString(),
+      'sort_type': sortType ?? 'online',
+      'page': page,
+      'page_size': 20,
+    };
+
+    Future<LiveWebListPayload?> request(Map<String, dynamic> query) async {
+      try {
+        final res = await Request().get(
+          Api.liveWebSecondList,
+          queryParameters: query,
+        );
+        final body = res.data;
+        if (body is! Map) return null;
+        return extractWebLiveList(Map<String, dynamic>.from(body));
+      } catch (_) {
+        return null;
+      }
+    }
+
+    try {
+      final signed = await request(await WbiSign.makSign(params));
+      if (signed != null && signed.cards.isNotEmpty) return signed;
+      return await request(params) ?? signed;
+    } catch (_) {
+      return request(params);
+    }
+  }
+
+  static Future<List<AreaItem>?> _fetchWebAreaItems({
+    Object parentId = 0,
+  }) async {
+    try {
+      final res = await Request().get(
+        Api.liveWebAreaList,
+        queryParameters: {'parent_id': parentId},
+      );
+      final body = res.data;
+      if (body is! Map) return null;
+      final items = extractWebAreaItems(Map<String, dynamic>.from(body));
+      return items?.map(AreaItem.fromJson).toList();
+    } catch (_) {
+      return null;
     }
   }
 

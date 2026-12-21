@@ -7,6 +7,7 @@ import 'package:PiliPlus/utils/bas/bas_timeline.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:get/get.dart' show Worker, ever;
 import 'package:material_ui/material_ui.dart';
 
 /// 在普通弹幕层上叠加 BAS（mode 9）脚本。
@@ -36,6 +37,7 @@ class _BasOverlayState extends State<BasOverlay>
   final Map<int, BasTimeline> _cache = {};
   final ValueNotifier<int> _clock = ValueNotifier(0);
   late final Ticker _ticker;
+  late Worker _positionWorker;
   late final BasPlaybackClock _clockModel;
   int _lastTickUs = 0;
   int _lastMediaUs = -1;
@@ -53,11 +55,56 @@ class _BasOverlayState extends State<BasOverlay>
     _clockModel = BasPlaybackClock(nowUs: 0);
     _clock.value = widget.playerController.positionInMilliseconds;
     _ticker = createTicker(_onTick);
-    if (widget.enabled) _ticker.start();
+    _positionWorker = _listenPosition();
+    _syncTicker();
+  }
+
+  Worker _listenPosition() =>
+      ever<int>(widget.playerController.position, (_) => _syncTicker());
+
+  bool _hasActiveScript(int mediaMs) {
+    for (final script in widget.scripts) {
+      if (mediaMs >= script.startTimeMs &&
+          mediaMs < script.startTimeMs + script.durationMs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _hasScriptStartingSoon(int mediaMs) {
+    for (final script in widget.scripts) {
+      if (script.startTimeMs > mediaMs &&
+          script.startTimeMs - mediaMs <= 1000) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _syncTicker() {
+    final mediaMs = widget.playerController.positionInMilliseconds;
+    final playing =
+        widget.playerController.playerStatus.isPlaying &&
+        !widget.playerController.isBuffering.value;
+    final shouldRun =
+        widget.enabled &&
+        widget.scripts.isNotEmpty &&
+        playing &&
+        (_hasActiveScript(mediaMs) || _hasScriptStartingSoon(mediaMs));
+    if (shouldRun) {
+      if (!_ticker.isActive) _ticker.start();
+      return;
+    }
+    if (_ticker.isActive) _ticker.stop();
+    if (_clock.value != mediaMs) _clock.value = mediaMs;
   }
 
   void _onTick(Duration elapsed) {
-    if (!widget.enabled || widget.scripts.isEmpty) return;
+    if (!widget.enabled || widget.scripts.isEmpty) {
+      _syncTicker();
+      return;
+    }
     final nowUs = elapsed.inMicroseconds;
     final mediaUs = widget.playerController.positionInMilliseconds * 1000;
     final playing = widget.playerController.playerStatus.isPlaying;
@@ -78,25 +125,32 @@ class _BasOverlayState extends State<BasOverlay>
     _lastMediaUs = mediaUs;
     final nowMs = _clockModel.frame(nowUs) ~/ 1000;
     if (nowMs != _clock.value) _clock.value = nowMs;
+    _syncTicker();
   }
 
   @override
   void didUpdateWidget(BasOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.enabled != widget.enabled) {
-      if (widget.enabled) {
-        if (!_ticker.isActive) _ticker.start();
-      } else if (_ticker.isActive) {
-        _ticker.stop();
-      }
+      _syncTicker();
     }
     if (oldWidget.scripts != widget.scripts && widget.scripts.isEmpty) {
       _cache.clear();
+    }
+    if (oldWidget.playerController != widget.playerController) {
+      _positionWorker.dispose();
+      _positionWorker = _listenPosition();
+    }
+    if (oldWidget.enabled != widget.enabled ||
+        oldWidget.scripts != widget.scripts ||
+        oldWidget.playerController != widget.playerController) {
+      _syncTicker();
     }
   }
 
   @override
   void dispose() {
+    _positionWorker.dispose();
     _ticker.dispose();
     _clock.dispose();
     _cache.clear();

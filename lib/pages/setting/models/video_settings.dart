@@ -181,6 +181,13 @@ List<SettingsModel> get videoSettings => [
         '当前：${Pref.bufferSec}s。点播视频的实际缓冲为大小与时长二者的最小值（此选项即mpv的--cache-secs）。直播流该选项无效，请设置下方的直播缓冲时长',
     onTap: _showBufferSecDialog,
   ),
+  const SwitchModel(
+    title: '智能缓冲',
+    subtitle: '按播放时长、卡顿和倍速调整 15/35/60 秒水位；忽略固定缓冲时长，内存仍受缓冲大小限制',
+    leading: Icon(Icons.memory_outlined),
+    setKey: SettingBoxKey.adaptiveBuffer,
+    defaultVal: false,
+  ),
   NormalModel(
     title: '直播缓冲大小',
     leading: const Icon(Icons.storage_outlined),

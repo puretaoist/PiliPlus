@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:PiliPlus/common/style.dart' show Style;
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
@@ -89,27 +90,77 @@ List<SettingsModel> get replySettings => [
     setKey: SettingBoxKey.filterIntro,
     defaultVal: false,
   ),
-  const SwitchModel(
-    title: '标记疑似 AI 评论',
-    subtitle: '按账号昵称、等级和文本特征本地打分，只提示不拦截',
-    leading: Icon(Icons.smart_toy_outlined),
-    setKey: SettingBoxKey.aiCommentFilter,
-    defaultVal: false,
-  ),
-  const SwitchModel(
-    title: '屏蔽疑似 AI 评论',
-    subtitle: '按「大肥鱼」规则本地过滤主楼和预览回复',
-    leading: Icon(Icons.block_outlined),
-    setKey: SettingBoxKey.aiCommentBlock,
-    defaultVal: false,
+  NormalModel(
+    title: '本地屏蔽评论作者',
+    getSubtitle: () => _localRuleSubtitle(
+      SettingBoxKey.localCommentBlockAuthors,
+      '点击添加作者 mid，每行一个',
+    ),
+    leading: const Icon(Icons.person_off_outlined),
+    onTap: (context, setState) => _showLocalRuleLinesDialog(
+      context,
+      setState,
+      key: SettingBoxKey.localCommentBlockAuthors,
+      title: '本地屏蔽评论作者',
+      hint: '作者 mid，每行一个',
+    ),
   ),
   NormalModel(
-    title: 'AI 评论屏蔽强度',
-    getSubtitle: () => _aiCommentBlockStrengthSubtitle(
-      Pref.aiCommentBlockStrength,
+    title: '本地屏蔽评论昵称',
+    getSubtitle: () => _localRuleSubtitle(
+      SettingBoxKey.localCommentBlockNicknames,
+      '点击添加包含匹配的昵称，每行一个',
     ),
-    leading: const Icon(Icons.tune_outlined),
-    onTap: _showAiCommentBlockStrengthDialog,
+    leading: const Icon(Icons.badge_outlined),
+    onTap: (context, setState) => _showLocalRuleLinesDialog(
+      context,
+      setState,
+      key: SettingBoxKey.localCommentBlockNicknames,
+      title: '本地屏蔽评论昵称',
+      hint: '包含这些文字的昵称，每行一个',
+    ),
+  ),
+  NormalModel(
+    title: '本地精确屏蔽评论昵称',
+    getSubtitle: () => _localRuleSubtitle(
+      SettingBoxKey.localCommentBlockExactNicknames,
+      '点击添加精确昵称，每行一个',
+    ),
+    leading: const Icon(Icons.person_search_outlined),
+    onTap: (context, setState) => _showLocalRuleLinesDialog(
+      context,
+      setState,
+      key: SettingBoxKey.localCommentBlockExactNicknames,
+      title: '本地精确屏蔽评论昵称',
+      hint: '完整昵称，每行一个',
+    ),
+  ),
+  NormalModel(
+    title: '本地屏蔽评论关键词',
+    getSubtitle: () => _localRuleSubtitle(
+      SettingBoxKey.localCommentBlockKeywords,
+      '点击添加关键词，每行一个',
+    ),
+    leading: const Icon(Icons.filter_alt_off_outlined),
+    onTap: (context, setState) => _showLocalRuleLinesDialog(
+      context,
+      setState,
+      key: SettingBoxKey.localCommentBlockKeywords,
+      title: '本地屏蔽评论关键词',
+      hint: '正文包含即屏蔽，忽略大小写，每行一个',
+    ),
+  ),
+  const NormalModel(
+    title: '评论 @ 屏蔽模式',
+    getSubtitle: _localMentionModeSubtitle,
+    leading: const Icon(Icons.alternate_email),
+    onTap: _showLocalMentionModeDialog,
+  ),
+  const SwitchModel(
+    title: '屏蔽纯表情评论',
+    subtitle: '仅在正文只有已知表情时生效，保留含文字、图片或投票的评论',
+    leading: Icon(Icons.emoji_emotions_outlined),
+    setKey: SettingBoxKey.localCommentBlockPureEmotion,
   ),
   getBanWordModel(
     title: '评论关键词过滤',
@@ -160,32 +211,98 @@ List<SettingsModel> get replySettings => [
   ),
 ];
 
-String _aiCommentBlockStrengthSubtitle(int strength) => switch (strength) {
-  1 => '小杯：账号名 / 品牌词',
-  3 => '杀戮：单字鱼鲸与标点也过滤',
-  4 => '只屏蔽 @',
-  _ => '标准：账号名 / 品牌词 / 真实 @',
-};
+String _localRuleSubtitle(String key, String emptyLabel) {
+  final value = GStorage.setting.get(key, defaultValue: '') as String;
+  final items = value
+      .split(RegExp(r'[\r\n]+'))
+      .map((item) => item.trim())
+      .where((item) => item.isNotEmpty)
+      .toList();
+  if (items.isEmpty) return emptyLabel;
+  final preview = items.take(3).join('、');
+  return '${items.length}项：$preview${items.length > 3 ? '…' : ''}';
+}
 
-Future<void> _showAiCommentBlockStrengthDialog(
+Future<void> _showLocalRuleLinesDialog(
+  BuildContext context,
+  VoidCallback setState, {
+  required String key,
+  required String title,
+  required String hint,
+}) async {
+  var value = GStorage.setting.get(key, defaultValue: '') as String;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      constraints: Style.dialogFixedConstraints,
+      title: Text(title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(hint),
+          const SizedBox(height: 12),
+          TextFormField(
+            autofocus: true,
+            initialValue: value,
+            minLines: 3,
+            maxLines: 8,
+            textInputAction: TextInputAction.newline,
+            onChanged: (input) => value = input,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: Get.back,
+          child: Text(
+            '取消',
+            style: TextStyle(color: ColorScheme.of(context).outline),
+          ),
+        ),
+        TextButton(
+          onPressed: () async {
+            Get.back();
+            await GStorage.setting.put(key, value);
+            setState();
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+}
+
+String _localMentionModeSubtitle() =>
+    switch (Pref.localCommentBlockRules.mentionMode.value) {
+      1 => '只屏蔽纯 @ 评论',
+      2 => '屏蔽纯 @ 或包含两个及以上 @ 的评论',
+      3 => '屏蔽包含任意 @ 的评论',
+      _ => '关闭',
+    };
+
+Future<void> _showLocalMentionModeDialog(
   BuildContext context,
   VoidCallback setState,
 ) async {
   final res = await showDialog<int>(
     context: context,
     builder: (context) => SelectDialog<int>(
-      title: 'AI 评论屏蔽强度',
-      value: Pref.aiCommentBlockStrength,
+      title: '评论 @ 屏蔽模式',
+      value: Pref.localCommentBlockRules.mentionMode.value,
       values: const [
-        (1, '小杯：账号名 / 品牌词'),
-        (2, '标准：再加真实 @'),
-        (3, '杀戮：再加单字鱼鲸与标点'),
-        (4, '只屏蔽 @'),
+        (0, '关闭'),
+        (1, '只屏蔽纯 @ 评论'),
+        (2, '屏蔽两个及以上 @'),
+        (3, '屏蔽包含任意 @'),
       ],
     ),
   );
   if (res != null) {
-    await GStorage.setting.put(SettingBoxKey.aiCommentBlockStrength, res);
+    await GStorage.setting.put(
+      SettingBoxKey.localCommentBlockMentionMode,
+      res,
+    );
     setState();
   }
 }

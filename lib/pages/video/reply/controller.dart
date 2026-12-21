@@ -7,12 +7,9 @@ import 'package:PiliPlus/pages/common/reply/fold/reply_fold_mixin.dart';
 import 'package:PiliPlus/pages/common/reply/reply_controller.dart';
 import 'package:PiliPlus/pages/common/reply/vote/reply_vote_mixin.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
-import 'package:PiliPlus/pages/video/reply/comment_ai_block_adapter.dart';
 import 'package:PiliPlus/pages/video/reply_reply/view.dart';
-import 'package:PiliPlus/utils/comment_ai_block.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/reply_scheme_helper.dart';
-import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart' show BoxConstraints, WidgetsBinding;
 import 'package:get/get.dart';
@@ -52,19 +49,6 @@ class VideoReplyController extends ReplyController<MainListReply>
 
   @override
   dynamic get sourceId => IdUtils.av2bv(videoCtr.aid);
-
-  @override
-  List<ReplyInfo>? getDataList(MainListReply response) {
-    final list = super.getDataList(response);
-    if (list == null) return null;
-    return filterCommentAiBlockOrKeepPage(
-      list,
-      CommentAiBlockConfig(
-        enabled: Pref.aiCommentBlock,
-        strength: Pref.aiCommentBlockStrength,
-      ),
-    );
-  }
 
   @override
   void onAnimRootReply(ReplyInfo rootReply) {

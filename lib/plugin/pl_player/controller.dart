@@ -35,6 +35,7 @@ import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/adaptive_buffer_policy.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
@@ -88,6 +89,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   PlayerStatus playerStatus = .paused;
 
   final Rx<DataStatus> dataStatus = Rx(.none);
+  final RxInt livePlaybackHealthyTick = 0.obs;
+  final RxInt livePlaybackErrorTick = 0.obs;
 
   Duration? seekToPos;
   bool hasToasted = false;
@@ -911,8 +914,124 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return player;
   }
 
-  late final buffer = Pref.initBuffer(_playbackSpeed.value);
   late final liveBuffer = Pref.initLiveBuffer();
+
+  final Stopwatch _adaptiveBufferWatch = Stopwatch();
+  int _adaptiveBufferWatchedMs = 0;
+  bool _adaptiveBufferStarted = false;
+  bool _adaptiveBufferWasEnabled = false;
+  int _adaptiveBufferLastCheckMs = 0;
+  String? _adaptiveBufferLastTarget;
+  String? _adaptiveBufferLastLowWater;
+
+  int get _adaptiveBufferTotalWatchedMs =>
+      _adaptiveBufferWatchedMs +
+      (_adaptiveBufferWatch.isRunning
+          ? _adaptiveBufferWatch.elapsedMilliseconds
+          : 0);
+
+  void _resetAdaptiveBuffer() {
+    _adaptiveBufferWatch
+      ..stop()
+      ..reset();
+    _adaptiveBufferWatchedMs = 0;
+    _adaptiveBufferStarted = false;
+    _adaptiveBufferWasEnabled = false;
+    _adaptiveBufferLastCheckMs = 0;
+    _adaptiveBufferLastTarget = null;
+    _adaptiveBufferLastLowWater = null;
+  }
+
+  void _startAdaptiveBufferWatch() {
+    if (_adaptiveBufferWatch.isRunning) return;
+    _adaptiveBufferWatch
+      ..reset()
+      ..start();
+  }
+
+  void _stopAdaptiveBufferWatch() {
+    if (!_adaptiveBufferWatch.isRunning) return;
+    _adaptiveBufferWatchedMs += _adaptiveBufferWatch.elapsedMilliseconds;
+    _adaptiveBufferWatch
+      ..stop()
+      ..reset();
+  }
+
+  AdaptiveBufferDecision _adaptiveBufferDecision({
+    required bool playing,
+    required bool buffering,
+  }) => AdaptiveBufferPolicy.decide(
+    bufferedMediaMs: _videoPlayerController?.state.buffer.inMilliseconds ?? 0,
+    watchedWallMs: _adaptiveBufferTotalWatchedMs,
+    playbackSpeed: _playbackSpeed.value,
+    playing: playing,
+    buffering: buffering,
+    started:
+        _adaptiveBufferStarted ||
+        (_videoPlayerController?.state.position.inMilliseconds ?? 0) > 0,
+  );
+
+  Map<String, String> _buildVodBufferOptions() {
+    final options = Pref.initBuffer(_playbackSpeed.value);
+    if (!Pref.adaptiveBuffer) return options;
+    _adaptiveBufferWasEnabled = true;
+    final decision = AdaptiveBufferPolicy.decide(
+      bufferedMediaMs: 0,
+      watchedWallMs: 0,
+      playbackSpeed: _playbackSpeed.value,
+      playing: true,
+      buffering: false,
+      started: true,
+    );
+    options['cache-secs'] = decision.targetSeconds.toStringAsFixed(3);
+    options['demuxer-hysteresis-secs'] = decision.lowWaterSeconds
+        .toStringAsFixed(3);
+    return options;
+  }
+
+  void _applyAdaptiveBuffer({bool force = false}) {
+    if (isLive || dataSource is FileSource) return;
+    final player = _videoPlayerController;
+    if (player == null) return;
+
+    if (!Pref.adaptiveBuffer) {
+      if (_adaptiveBufferWasEnabled) {
+        final options = Pref.initBuffer(_playbackSpeed.value);
+        player
+          ..setProperty('cache-secs', options['cache-secs']!)
+          ..setProperty(
+            'demuxer-hysteresis-secs',
+            options['demuxer-hysteresis-secs']!,
+          );
+        _adaptiveBufferWasEnabled = false;
+        _adaptiveBufferLastTarget = null;
+        _adaptiveBufferLastLowWater = null;
+      }
+      return;
+    }
+    _adaptiveBufferWasEnabled = true;
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!force && nowMs - _adaptiveBufferLastCheckMs < 1000) return;
+    _adaptiveBufferLastCheckMs = nowMs;
+
+    final buffering = isBuffering.value;
+    final playing = player.state.playing && !buffering;
+    final decision = _adaptiveBufferDecision(
+      playing: playing,
+      buffering: buffering,
+    );
+    final target = decision.targetSeconds.toStringAsFixed(3);
+    final lowWater = decision.lowWaterSeconds.toStringAsFixed(3);
+    if (target != _adaptiveBufferLastTarget) {
+      player.setProperty('cache-secs', target);
+      _adaptiveBufferLastTarget = target;
+    }
+    if (lowWater != _adaptiveBufferLastLowWater) {
+      player.setProperty('demuxer-hysteresis-secs', lowWater);
+      _adaptiveBufferLastLowWater = lowWater;
+    }
+  }
 
   // 配置播放器
   Future<void> _createVideoController(
@@ -924,6 +1043,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     isBuffering.value = false;
     _heartDuration = 0;
     danmakuController?.clear();
+    _resetAdaptiveBuffer();
 
     var player = _videoPlayerController;
 
@@ -948,7 +1068,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       else if (isLive)
         ...liveBuffer
       else
-        ...buffer,
+        ..._buildVodBufferOptions(),
       'video-rotate': ?rotate?.toString(),
     };
 
@@ -1064,6 +1184,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       /// playing
       stream.playing.listen((bool playing) {
         if (playing) {
+          _adaptiveBufferStarted = true;
+          _startAdaptiveBufferWatch();
           playerStatus = .playing;
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -1077,11 +1199,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             }
           }
         } else {
+          _stopAdaptiveBufferWatch();
           playerStatus = .paused;
           _startWakeLockTimer();
           _disableAutoEnterPip();
           _updateIOSPip();
         }
+        _applyAdaptiveBuffer(force: true);
 
         for (final element in _statusListeners) {
           element(playing ? .playing : .paused);
@@ -1109,6 +1233,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
       /// position
       stream.position.listen((Duration position) {
+        if (isLive &&
+            player.state.playing &&
+            position > Duration.zero) {
+          livePlaybackHealthyTick.value++;
+        }
         final posInSeconds = position.inSeconds;
 
         if (posInSeconds != this.position.value) {
@@ -1124,6 +1253,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         for (final element in _positionListeners) {
           element(position);
         }
+        _applyAdaptiveBuffer();
       }),
       stream.duration.listen((Duration duration) {
         updateDuration(duration);
@@ -1134,6 +1264,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        if (buffering) {
+          _stopAdaptiveBufferWatch();
+        } else if (player.state.playing) {
+          _startAdaptiveBufferWatch();
+        }
+        _applyAdaptiveBuffer(force: true);
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -1159,7 +1295,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           if (event.startsWith('tcp: ffurl_read returned ') ||
               event.startsWith("Failed to open https://") ||
               event.startsWith("Can not open external file https://")) {
-            Timer(const Duration(milliseconds: 3000), refreshPlayer);
+            livePlaybackErrorTick.value++;
           }
           return;
         }
@@ -1235,6 +1371,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     await _videoPlayerController?.setRate(speed);
     if (!isLive) _playbackSpeed.value = speed;
+    _applyAdaptiveBuffer(force: true);
     _updatePlaybackState();
     if (danmakuController != null) {
       try {
