@@ -506,6 +506,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   }
 
   double _pinnedHeaderSliverHeightBuilder(double viewportDimension) {
+    if (!isShowing) return videoDetailController.lastPinnedHeight;
     if (videoDetailController.tmpVideoHeight case final height?) {
       videoDetailController.tmpVideoHeight = null;
       return videoDetailController.lastPinnedHeight = height;
@@ -1263,6 +1264,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   Widget build(BuildContext context) {
     Widget child = VideoLayoutBuilder(
       padding: padding,
+      theme: theme.hashCode,
       isVertical: videoDetailController.isVertical.value,
       horizontalScreen: videoDetailController.horizontalScreen,
       builder: _layoutBuilder,

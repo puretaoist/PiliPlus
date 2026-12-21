@@ -1,8 +1,7 @@
-import 'dart:convert';
+import 'dart:convert' show jsonEncode;
 
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
-import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/sponsor_block_api.dart';
@@ -10,10 +9,10 @@ import 'package:PiliPlus/models/common/sponsor_block/post_segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/models_new/sponsor_block/user_info.dart';
+import 'package:PiliPlus/utils/accounts/account.dart' show NoAccount;
 import 'package:PiliPlus/utils/diag_log.dart';
 import 'package:PiliPlus/utils/sponsor_block_request_policy.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
-import 'package:PiliPlus/utils/utils.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 
@@ -21,7 +20,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 abstract final class SponsorBlock {
   static const String _backupBlockServer = 'https://bsb.mugendaimewtype.com';
 
-  static String get blockServer => Pref.blockServer;
+  static String get _blockServer => Pref.blockServer;
   static final _readRouter = SponsorBlockServerRouter();
   static final _skipSegmentsCache =
       SponsorBlockResponseCache<List<SegmentItemModel>>(
@@ -33,12 +32,13 @@ abstract final class SponsorBlock {
       SponsorBlockReadResolver<List<SegmentItemModel>>(
         router: _readRouter,
         cache: _skipSegmentsCache,
-        defaultPrimaryServer: HttpString.sponsorBlockBaseUrl,
+        defaultPrimaryServer: SponsorBlockApi.server,
         defaultBackupServer: _backupBlockServer,
       );
 
-  static final options = Options(
+  static final _options = Options(
     followRedirects: true,
+    extra: const {'account': NoAccount()},
     // https://github.com/hanydd/BilibiliSponsorBlock/wiki/API#1-%E5%85%AC%E7%94%A8%E5%8F%82%E6%95%B0
     headers: kDebugMode
         ? null
@@ -49,7 +49,7 @@ abstract final class SponsorBlock {
     validateStatus: (status) => true,
   );
 
-  static Error getErrMsg(Response res) {
+  static Error _getErrMsg(Response res) {
     String statusMessage = switch (res.statusCode) {
       200 => '意料之外的响应',
       400 => '参数错误',
@@ -74,13 +74,33 @@ abstract final class SponsorBlock {
   static String _apiOn(String server, String url) =>
       '${normalizeSponsorBlockServer(server)}/api/$url';
 
-  static String _api(String url) => _apiOn(blockServer, url);
+  static String _api(String api) => '$_blockServer/api/$api';
+
+  static Future<Response> _get(
+    String api, {
+    Map<String, dynamic>? queryParameters,
+  }) => Request().get(
+    _api(api),
+    queryParameters: queryParameters,
+    options: _options,
+  );
+
+  static Future<Response> _post(
+    String api, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+  }) => Request().post(
+    _api(api),
+    data: data,
+    queryParameters: queryParameters,
+    options: _options,
+  );
 
   static Future<LoadingState<List<SegmentItemModel>>> getSkipSegments({
     required String bvid,
     required int cid,
   }) async {
-    final primary = normalizeSponsorBlockServer(blockServer);
+    final primary = normalizeSponsorBlockServer(_blockServer);
     try {
       final result = await _skipSegmentsResolver.load(
         primaryServer: primary,
@@ -113,14 +133,15 @@ abstract final class SponsorBlock {
     int cid,
     SponsorBlockCachedResponse<List<SegmentItemModel>>? cached,
   ) async {
-    final headers = <String, dynamic>{...?options.headers};
+    final headers = <String, dynamic>{...?_options.headers};
     if (cached?.etag case final etag?) {
       headers['If-None-Match'] = etag;
     }
     final requestOptions = Options(
-      followRedirects: true,
+      followRedirects: _options.followRedirects,
+      extra: _options.extra,
       headers: headers.isEmpty ? null : headers,
-      validateStatus: (status) => true,
+      validateStatus: _options.validateStatus,
     );
 
     late Response<dynamic> res;
@@ -138,7 +159,7 @@ abstract final class SponsorBlock {
       final statusCode = response?.statusCode;
       final errorMessage = response == null
           ? error.message ?? error.toString()
-          : getErrMsg(response).errMsg ?? error.message ?? error.toString();
+          : _getErrMsg(response).errMsg ?? error.message ?? error.toString();
       throw SponsorBlockFetchFailure(
         errorMessage,
         statusCode: statusCode,
@@ -156,7 +177,7 @@ abstract final class SponsorBlock {
       case SponsorBlockReadStatus.ok:
         final list = res.data;
         if (list is! List) {
-          final error = getErrMsg(res);
+          final error = _getErrMsg(res);
           throw SponsorBlockFetchFailure(
             error.errMsg ?? 'SponsorBlock 响应格式错误',
             statusCode: statusCode,
@@ -201,7 +222,7 @@ abstract final class SponsorBlock {
         );
       case SponsorBlockReadStatus.retryableFailure:
       case SponsorBlockReadStatus.permanentFailure:
-        final error = getErrMsg(res);
+        final error = _getErrMsg(res);
         throw SponsorBlockFetchFailure(
           error.errMsg ?? 'SponsorBlock 请求失败（HTTP $statusCode）',
           statusCode: statusCode,
@@ -227,57 +248,49 @@ abstract final class SponsorBlock {
     SegmentType? category,
   }) async {
     assert((type == null) != (category == null));
-    final res = await Request().post(
-      _api(SponsorBlockApi.voteOnSponsorTime),
+    final res = await _post(
+      SponsorBlockApi.voteOnSponsorTime,
       queryParameters: {
         'UUID': uuid,
         'type': ?type,
         'category': ?category?.name,
         'userID': Pref.blockUserID,
       },
-      options: options,
     );
-    return res.statusCode == 200 ? const Success(null) : getErrMsg(res);
+    return res.statusCode == 200 ? const Success(null) : _getErrMsg(res);
   }
 
   static Future<LoadingState<void>> viewedVideoSponsorTime(String uuid) async {
-    final res = await Request().post(
-      _api(SponsorBlockApi.viewedVideoSponsorTime),
+    final res = await _post(
+      SponsorBlockApi.viewedVideoSponsorTime,
       data: {'UUID': uuid},
-      options: options,
     );
-    return res.statusCode == 200 ? const Success(null) : getErrMsg(res);
+    return res.statusCode == 200 ? const Success(null) : _getErrMsg(res);
   }
 
-  static Future<LoadingState<void>> uptimeStatus() async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.uptimeStatus),
-      options: options,
-    );
-    if (res.statusCode == 200 &&
-        res.data is String &&
-        Utils.isStringNumeric(res.data)) {
+  static Future<LoadingState<void>> ready() async {
+    final res = await _get(SponsorBlockApi.ready);
+    if (res.statusCode == 200) {
       return const Success(null);
     }
-    return getErrMsg(res);
+    return _getErrMsg(res);
   }
 
   static Future<LoadingState<UserInfo>> userInfo(
     List<String> query, {
     String? userId,
   }) async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.userInfo),
+    final res = await _get(
+      SponsorBlockApi.userInfo,
       queryParameters: {
         'userID': userId ?? Pref.blockUserID,
         'values': jsonEncode(query),
       },
-      options: options,
     );
     if (res.statusCode == 200) {
       return Success(UserInfo.fromJson(res.data));
     }
-    return getErrMsg(res);
+    return _getErrMsg(res);
   }
 
   static Future<LoadingState<List<SegmentItemModel>>> postSkipSegments({
@@ -286,8 +299,8 @@ abstract final class SponsorBlock {
     required double videoDuration,
     required List<PostSegmentModel> segments,
   }) async {
-    final res = await Request().post(
-      _api(SponsorBlockApi.skipSegments),
+    final res = await _post(
+      SponsorBlockApi.skipSegments,
       data: {
         'videoID': bvid,
         'cid': cid.toString(),
@@ -306,7 +319,6 @@ abstract final class SponsorBlock {
             )
             .toList(),
       },
-      options: options,
     );
 
     if (res.statusCode == 200) {
@@ -314,7 +326,7 @@ abstract final class SponsorBlock {
         return Success(list.map((i) => SegmentItemModel.fromJson(i)).toList());
       }
     }
-    return getErrMsg(res);
+    return _getErrMsg(res);
   }
 
   /// {
@@ -330,13 +342,12 @@ abstract final class SponsorBlock {
     required String bvid,
     required int cid,
   }) async {
-    final res = await Request().get(
-      _api(SponsorBlockApi.portVideo),
+    final res = await _get(
+      SponsorBlockApi.portVideo,
       queryParameters: {
         'videoID': bvid,
         'cid': cid.toString(),
       },
-      options: options,
     );
 
     if (res.statusCode == 200) {
@@ -346,7 +357,7 @@ abstract final class SponsorBlock {
         }
       }
     }
-    return getErrMsg(res);
+    return _getErrMsg(res);
   }
 
   static Future<LoadingState<String>> postPortVideo({
@@ -355,8 +366,8 @@ abstract final class SponsorBlock {
     required String ytbId,
     required int videoDuration,
   }) async {
-    final res = await Request().post(
-      _api(SponsorBlockApi.portVideo),
+    final res = await _post(
+      SponsorBlockApi.portVideo,
       data: {
         'bvID': bvid,
         'cid': cid.toString(),
@@ -364,7 +375,6 @@ abstract final class SponsorBlock {
         'userID': Pref.blockUserID,
         'biliDuration': videoDuration,
       },
-      options: options,
     );
 
     if (res.statusCode == 200) {
@@ -374,6 +384,6 @@ abstract final class SponsorBlock {
         }
       }
     }
-    return getErrMsg(res);
+    return _getErrMsg(res);
   }
 }
