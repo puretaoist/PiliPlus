@@ -5,7 +5,6 @@ import 'package:PiliPlus/pages/recommend_label/view.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
-import 'package:PiliPlus/utils/rcmd_resort.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -38,22 +37,6 @@ List<SettingsModel> get recommendSettings => [
     },
   ),
   SwitchModel(
-    title: '使用 HD 推荐池',
-    subtitle:
-        '开启时用 HD 推荐池；关闭后改用手机端推荐参数，仍保留账号登录与'
-        '个性化（用 HD appkey 验签）',
-    leading: const Icon(Icons.tablet_android_outlined),
-    setKey: SettingBoxKey.hdFeed,
-    defaultVal: true,
-    onChanged: (_) {
-      try {
-        Get.find<RcmdController>()
-          ..lastRefreshAt = null
-          ..onReload();
-      } catch (_) {}
-    },
-  ),
-  SwitchModel(
     title: '显示上次看到位置提示',
     subtitle: '保留上次推荐时，在上次刷新位置显示提示',
     leading: const Icon(Icons.tips_and_updates_outlined),
@@ -67,6 +50,20 @@ List<SettingsModel> get recommendSettings => [
       } catch (e) {
         if (kDebugMode) debugPrint('$e');
       }
+    },
+  ),
+  SwitchModel(
+    title: 'BBSPACE 推荐参数（测试）',
+    subtitle: 'App 推荐改用 BBSPACE 请求参数，保留当前登录身份与游标逻辑',
+    leading: const Icon(Icons.science_outlined),
+    setKey: SettingBoxKey.rcmdBbsParams,
+    defaultVal: false,
+    onChanged: (_) {
+      try {
+        Get.find<RcmdController>()
+          ..lastRefreshAt = null
+          ..onReload();
+      } catch (_) {}
     },
   ),
   NormalModel(
@@ -123,17 +120,6 @@ List<SettingsModel> get recommendSettings => [
     setKey: SettingBoxKey.exemptFilterForFollowed,
     defaultVal: true,
     onChanged: (value) => RecommendFilter.exemptFilterForFollowed = value,
-  ),
-  SwitchModel(
-    title: '推荐重排',
-    subtitle:
-        '把已关注的UP、没看过的内容往前排，已看完的往后排。'
-        '服务端首页主要是热门池，这一步用本地已有信号重新排序；'
-        '只调整顺序，不删内容',
-    leading: const Icon(Icons.swap_vert),
-    setKey: SettingBoxKey.rcmdResort,
-    defaultVal: false,
-    onChanged: (value) => RcmdResort.enabled = value,
   ),
   SwitchModel(
     title: '过滤器也应用于详情页相关视频',

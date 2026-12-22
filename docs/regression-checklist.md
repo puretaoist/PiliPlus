@@ -60,16 +60,10 @@
    附带一条：**兜底链会掩盖"主通道根本没被调用"**。保留兜底时，兜底被触发
    必须记一条日志（`DiagLog.log('xxx.fallback', ...)`），否则日志里看起来一切
    正常，实际问题早就存在了。
-10. **在客户端重排首页前，必须先固定续推游标**（2026-10-21 做"推荐重排"时踩到）：
-    app 推荐接口的 `idx` 在**同一页内递减**，所以 `RcmdController._cursor()` 靠
-    `list.first.idx`（刷新）/ `list.last.idx`（加载更多）取值。任何排序操作之后
-    再读首/末条，拿到的就不是原始极值 → 游标错 → 跳页或反复拿到同一批内容，
-    而且**服务端不会报错**，只是内容重复。正确做法：在 `handleListResponse`
-    开头（任何排序/拼接之前）把极值缓存下来（`_idxNewest`/`_idxOldest`）。
-    同理 `lastRefreshAt`（「上次看到这里」）是**位置索引**：重排只能作用于
-    `[0, freshLength)` 这段新数据，拼进来的旧内容一个字都不能动，否则标记会漂移。
-    有单元测试守护 `test/utils/rcmd_resort_test.dart`（游标与标记的边界另有
-    独立验证脚本，在本机 `bilibili/` 目录下，不随仓库分发）。
+10. **首页推荐流已恢复上游实现**（2026-12-21 撤销 fork 的推荐身份、游标、
+    兴趣选择与客户端重排）：`RcmdController` 直接沿用上游
+    `rcmdVideoListApp(freshIdx: page)`，不要再引入客户端排序或自定义游标；
+    否则容易再次导致 Web 推荐空白或 App 个性化失效。
 11. **「不感兴趣」的 `reason_id` 才是开关，`code=0` 不代表生效**
     （2026-10-21 修 P2 时实测确认）：`/x/feed/dislike` 无论带不带 `reason_id`
     都返回 `code=0`，但效果天差地别 —— 带官方下发的 UP主级理由（`id=4`，
@@ -114,12 +108,9 @@
     下载客户端和 CDN 测速启用 DoH，接口连接完全不受它影响。排查"开 DoH 就
     连不上服务器"时，先确认 `init.dart` 没有把 `DohResolver.connect` 装回
     全局客户端。
-15. **App/HD 推荐池切换不能用手机 appkey 签 HD token**（2026-12-12 踩到）：
-    `access_key` 绑定 HD appkey（114c...），换成手机 appkey（4297...）签名时
-    `feed/index` 不会报错，只会静默返回匿名内容 —— 看起来"切换生效了"，
-    实际账号个性化已经丢了。正确做法是 `BiliAppProfile.appAuth`：手机端
-    build/mobi_app/UA + HD appkey 验签，并在首次切换时用
-    `/x/v2/account/myinfo` 确认 `mid`；验签失败回退 HD，不能降级成匿名。
+15. **App/HD 推荐池切换已撤销**（2026-12-21）：fork 不再提供该开关，
+    推荐流沿用上游身份。`BiliAppProfile` 目前仅保留给播放历史上报使用，
+    不要重新接回首页推荐。
 
 ## 上报参数的权威来源（勿凭记忆修改）
 

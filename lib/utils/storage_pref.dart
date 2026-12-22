@@ -461,9 +461,6 @@ abstract final class Pref {
   static bool get enableDoh =>
       _setting.get(SettingBoxKey.enableDoh, defaultValue: false);
 
-  static bool get hdFeed =>
-      _setting.get(SettingBoxKey.hdFeed, defaultValue: true);
-
   static LocalCommentBlockRules get localCommentBlockRules =>
       LocalCommentBlockRules(
         authors: _localCommentLines(SettingBoxKey.localCommentBlockAuthors),
@@ -708,9 +705,8 @@ abstract final class Pref {
   static bool get exemptFilterForFollowed =>
       _setting.get(SettingBoxKey.exemptFilterForFollowed, defaultValue: true);
 
-  /// 首页推荐在客户端重排（默认关，见 RecommendResort）
-  static bool get rcmdResort =>
-      _setting.get(SettingBoxKey.rcmdResort, defaultValue: false);
+  static bool get rcmdBbsParams =>
+      _setting.get(SettingBoxKey.rcmdBbsParams, defaultValue: false);
 
   static bool get applyFilterToRelatedVideos => _setting.get(
     SettingBoxKey.applyFilterToRelatedVideos,

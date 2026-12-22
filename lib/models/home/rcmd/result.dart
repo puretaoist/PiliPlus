@@ -11,10 +11,7 @@ class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
   String? cardType;
   ThreePoint? threePoint;
 
-  /// app 推荐接口的续推游标（刷新/加载更多时回传，不能用页码代替）
-  int? idx;
-
-  /// 分区 id、曝光上报参数（提交"不感兴趣"反馈时带上，服务端才能准确归因）
+  /// 分区 id、曝光上报参数（不感兴趣与播放归因使用）
   int? tid;
   String? trackId;
   String? reportData;
@@ -58,11 +55,6 @@ class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
         ? ThreePoint.fromJson(json['three_point_v2'])
         : null;
     desc = json['desc'];
-    idx = switch (json['idx']) {
-      final int v => v,
-      final String v => int.tryParse(v),
-      _ => null,
-    };
     tid = switch (json['args']?['tid']) {
       final int v => v,
       final String v => int.tryParse(v),
