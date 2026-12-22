@@ -2,6 +2,23 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-15 首页推荐真实游标、合并去重与回退
+
+- App 推荐条目保存服务端返回的 `idx`。请求按触发场景成套发送：
+  冷启动 `idx=0` / `flush=0` / `pull=true` / `open_event=cold`；
+  下拉刷新使用当前列表最新 `idx` / `flush=6` / `pull=true` / `open_event=hot`；
+  加载更多使用当前列表最旧 `idx` / `flush=8` / `pull=false` / `open_event=hot`。
+  `login_event` 只在冷启动区分已登录/未登录。继续使用当前登录身份，不切换
+  App/HD profile。
+- 刷新合并旧列表按 `bvid` 去重；App 加载更多遇到整页重复或过滤后为空时
+  最多补拉 3 次，仍为空或失败则回退 Web 并记录 `rcmd.fallback.web` /
+  `rcmd.fallback.web.fail` 诊断。Web/Desktop 页码推荐路径保持原有行为。
+- 推荐诊断日志改为记录过滤后条目的首尾 `idx`，并附带 `trigger` 与原始
+  首尾 `idx`，避免广告/特殊卡导致 `firstIdx=null`、`lastIdx=-9` 的误判。
+- 验证：`test/utils/rcmd_app_feed_test.dart` 通过（游标、去重、刷新合并、
+  三种触发参数）；`flutter analyze --no-pub --no-fatal-infos` 0 error /
+  0 warning。真机推荐与 Web 回退仍待发布后观察。
+
 ## 2026-12-15 推荐请求诊断日志
 
 - 推荐设置新增默认关闭的「推荐请求日志（诊断）」：开启后 App 推荐会按

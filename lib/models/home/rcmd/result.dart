@@ -3,8 +3,24 @@ import 'package:PiliPlus/models/model_video.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/parse_string.dart';
+import 'package:PiliPlus/utils/rcmd_app_feed_policy.dart';
 
-class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
+class RcmdAppFeedResult {
+  final List<BaseRcmdVideoItemModel> items;
+  final int rawCount;
+  final int? rawFirstIdx;
+  final int? rawLastIdx;
+
+  const RcmdAppFeedResult({
+    required this.items,
+    required this.rawCount,
+    this.rawFirstIdx,
+    this.rawLastIdx,
+  });
+}
+
+class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel
+    implements RcmdIndexedItem {
   int? get id => aid;
   String? talkBack;
 
@@ -15,6 +31,12 @@ class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
   int? tid;
   String? trackId;
   String? reportData;
+  int? idx;
+
+  @override
+  int? get rcmdIdx => idx;
+
+  static int? parseIdx(dynamic value) => RcmdAppFeedPolicy.parseIdx(value);
 
   RcmdVideoItemAppModel.fromJson(Map<String, dynamic> json) {
     aid = json['player_args']?['aid'] ?? parseIntOrNull(json['param']);
@@ -62,6 +84,7 @@ class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
     };
     trackId = json['track_id']?.toString();
     reportData = json['report_data']?.toString();
+    idx = parseIdx(json['idx']);
   }
 }
 

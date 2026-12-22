@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 1 | 播放 → mobile 心跳归因 | `http/video.dart` `mobileHeartBeat`、`pl_player/controller.dart` `send()` | **本地脚本** `bilibili/hb_verify.py`（code=0）；真机日志不应出现 `heartbeat.fail`（成功不写日志） |
 | 2 | 播放 → 观看进度/历史 | `pl_player/controller.dart` `_writePlaybackProgress`（**web 心跳** `http/video.dart` `heartBeat`）、无 csrf 时退 `http/video.dart` `reportHistory` | 看视频 1 分钟 → 退出 → 历史页**显示刚看的进度**且点进去从该处续播；日志不应出现 `history.app.fail`（-400 刷屏） |
-| 3 | 首页 → 推荐加载/刷新 | `pages/rcmd/controller.dart` `handleListResponse` | 首页首次加载 + 下拉刷新 + 连续刷新 3 次 |
+| 3 | 首页 → 推荐加载/刷新 | `pages/rcmd/controller.dart`、`utils/rcmd_app_feed_policy.dart` | 首页首次加载 + 下拉刷新 + 加载更多；诊断日志检查 `idx`/`flush`/`pull`/`open_event`/`login_event` 及 `rcmd.fallback.web` |
 | 4 | 4K/app 流探测 | `pages/video/controller.dart` `_probeGrpcStream` | 播放视频，日志无 `grpc.unreachable`（有则回退 web，属预期） |
 | 5 | 内容偏好读写 | `http/recommend_label.dart`、`pages/recommend_label/view.dart` | **本地脚本** `bilibili/uinterest_verify.py <access_key>`（只读）+ `--write`（可回滚读写回环，应全绿）；真机：编辑页勾选/取消 → 完成 → 重进页面确认标签变了 |
 | 6 | 弹幕渲染 | `scripts/danmaku_throttle.patch` | 开弹幕播放，肉眼确认流畅度 |
@@ -60,10 +60,21 @@
    附带一条：**兜底链会掩盖"主通道根本没被调用"**。保留兜底时，兜底被触发
    必须记一条日志（`DiagLog.log('xxx.fallback', ...)`），否则日志里看起来一切
    正常，实际问题早就存在了。
-10. **首页推荐流已恢复上游实现**（2026-12-21 撤销 fork 的推荐身份、游标、
-    兴趣选择与客户端重排）：`RcmdController` 直接沿用上游
-    `rcmdVideoListApp(freshIdx: page)`，不要再引入客户端排序或自定义游标；
-    否则容易再次导致 Web 推荐空白或 App 个性化失效。
+10. **首页推荐必须区分 App 真实游标与 Web/Desktop 页码**（2026-12-15）：
+    - App：`RcmdVideoItemAppModel` 保存响应 `idx`。冷启动 `idx=0` + `initial`；
+      下拉刷新取当前列表最新 `idx` + `refresh`；加载更多取当前列表最旧
+      `idx` + `loadMore`。
+    - 三种触发场景必须成套发送：`flush=0/6/8`、`pull=true/true/false`、
+      `open_event=cold/hot/hot`、`login_event` 仅冷启动为 `2/1`。不要只改
+      `idx` 而把 `flush` 固定成 8。
+    - Web/Desktop 继续走 `freshIdx: page` 的页码路径，不要把 App 游标套过去。
+    - 不要加回客户端重排：游标必须来自当前可见列表的真实首尾 `idx`，重排会
+      破坏续推顺序；刷新合并旧列表时按 `bvid` 去重。
+    - App 加载更多遇到整页重复或过滤后为空时最多补拉 3 次；仍为空或请求
+      失败则回退 Web，并记 `rcmd.fallback.web`/`rcmd.fallback.web.fail`，
+      不能静默换源。Web/Desktop 的失败回退也不能破坏原有分页。
+    - App 与回退 Web 的列表统一为 `List<BaseRcmdVideoItemModel>`，避免不同
+      具体化泛型拼接触发 Dart 集合类型检查异常。
 11. **「不感兴趣」的 `reason_id` 才是开关，`code=0` 不代表生效**
     （2026-10-21 修 P2 时实测确认）：`/x/feed/dislike` 无论带不带 `reason_id`
     都返回 `code=0`，但效果天差地别 —— 带官方下发的 UP主级理由（`id=4`，

@@ -12,6 +12,7 @@ import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
+import 'package:PiliPlus/models/common/rcmd_app_trigger.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/common/video_report_context.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
@@ -41,6 +42,7 @@ import 'package:PiliPlus/utils/history_report_params.dart';
 import 'package:PiliPlus/utils/network/page_action_tracker.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
+import 'package:PiliPlus/utils/rcmd_app_request.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
@@ -154,98 +156,29 @@ abstract final class VideoHttp {
     return false;
   }
 
-  // 添加额外的loginState变量模拟未登录状态
-  static Future<LoadingState<List<RcmdVideoItemAppModel>>> rcmdVideoListApp({
-    required int freshIdx,
+  static Future<LoadingState<RcmdAppFeedResult>> rcmdVideoListApp({
+    required int idx,
+    required RcmdAppTrigger trigger,
   }) async {
-    final isCold = freshIdx == 0;
+    final isCold = trigger == RcmdAppTrigger.initial;
+    final loggedIn = Accounts.get(.recommend).isLogin;
     final useBbsParams = Pref.rcmdBbsParams;
     final logParams = useBbsParams || Pref.rcmdDiagLog;
     final paramsMode = useBbsParams ? 'bbspace' : 'piliplus';
-    final params = useBbsParams
-        ? <String, Object>{
-            'auto_refresh_state': 1,
-            'autoplay_card': 11,
-            'autoplay_timestamp': 0,
-            'build': 8430300,
-            'client_attr': 0,
-            'c_locale': 'zh_CN',
-            'channel': 'master',
-            'column': 2,
-            'column_timestamp': 0,
-            'device': 'phone',
-            'device_name': await _deviceName(),
-            'device_type': 0,
-            'disable_rcmd': 0,
-            'flush': 8,
-            'fnval': 272,
-            'fnver': 0,
-            'force_host': 0,
-            'fourk': 0,
-            'guidance': 0,
-            'https_url_req': 0,
-            'idx': freshIdx,
-            'inline_danmu': 2,
-            'inline_sound': 1,
-            'inline_sound_cold_state': 2,
-            'interest_id': 0,
-            'login_event': isCold
-                ? (Accounts.get(.recommend).isLogin ? 2 : 1)
-                : 0,
-            'mobi_app': 'android_i',
-            'network': 'wifi',
-            'open_event': isCold ? 'cold' : 'hot',
-            'platform': 'android',
-            'player_extra_content':
-                '{"short_edge":"1080","long_edge":"1920"}',
-            'player_net': 1,
-            'pull': isCold ? 'true' : 'false',
-            'qn': 80,
-            'qn_policy': 0,
-            'recsys_mode': 0,
-            's_locale': 'zh_CN',
-            'splash_creative_id': 0,
-            'splash_id': '',
-            'statistics': Constants.statisticsApp,
-            'video_mode': 1,
-            'voice_balance': 1,
-            'volume_balance': 1,
-          }
-        : <String, Object>{
-            'build': 8430300,
-            'c_locale': 'zh_CN',
-            'channel': 'master',
-            'column': 2,
-            'device': 'phone',
-            'device_name': 'android',
-            'device_type': 0,
-            'disable_rcmd': 0,
-            'flush': 8,
-            'fnval': 976,
-            'fnver': 0,
-            'force_host': 2, //使用https
-            'fourk': 1,
-            'guidance': 1,
-            'https_url_req': 1,
-            'idx': freshIdx,
-            'mobi_app': 'android_i',
-            'network': 'wifi',
-            'platform': 'android',
-            'player_net': 1,
-            'pull': isCold ? 'true' : 'false',
-            'qn': 32,
-            'recsys_mode': 0,
-            's_locale': 'zh_CN',
-            'splash_id': '',
-            'statistics': Constants.statisticsApp,
-            'voice_balance': 0,
-          };
+    final deviceName = useBbsParams ? await _deviceName() : 'android';
+    final params = RcmdAppRequestBuilder.build(
+      idx: idx,
+      trigger: trigger,
+      useBbsParams: useBbsParams,
+      loggedIn: loggedIn,
+      deviceName: deviceName,
+    );
     if (logParams) {
       // 必须在请求前序列化：AccountManager 随后会向该 map 写入 access_key/sign
       DiagLog.log(
         'rcmd.diag.req',
-        '推荐请求诊断 mode=$paramsMode idx=$freshIdx cold=$isCold '
-            'loggedIn=${Accounts.get(.recommend).isLogin} '
+        '推荐请求诊断 mode=$paramsMode idx=$idx trigger=${trigger.name} '
+            'cold=$isCold loggedIn=$loggedIn '
             'params=${jsonEncode(params)}',
         maxTimes: 5,
         repeatEvery: 50,
@@ -272,33 +205,55 @@ abstract final class VideoHttp {
     );
     if (res.data['code'] == 0) {
       final rawItems = res.data['data']['items'];
-      final list = <RcmdVideoItemAppModel>[];
+      final list = <BaseRcmdVideoItemModel>[];
+      int? firstIdx;
+      int? lastIdx;
       for (final i in rawItems) {
         // 屏蔽推广和拉黑用户
         if (_filterAppRcmd(i)) continue;
         final videoItem = RcmdVideoItemAppModel.fromJson(i);
         if (!RecommendFilter.filterWithExempt(videoItem)) {
           list.add(videoItem);
+          if (videoItem.idx case final idx?) {
+            firstIdx ??= idx;
+            lastIdx = idx;
+          }
+        }
+      }
+      int? rawFirstIdx;
+      int? rawLastIdx;
+      for (final i in rawItems) {
+        if (RcmdVideoItemAppModel.parseIdx(i['idx']) case final idx?) {
+          rawFirstIdx ??= idx;
+          rawLastIdx = idx;
         }
       }
       if (logParams) {
         DiagLog.log(
           'rcmd.diag.res',
-          '推荐响应诊断 mode=$paramsMode idx=$freshIdx code=0 '
+          '推荐响应诊断 mode=$paramsMode idx=$idx trigger=${trigger.name} code=0 '
               'raw=${rawItems.length} kept=${list.length} '
-              'firstIdx=${rawItems.isNotEmpty ? rawItems.first['idx'] : '-'} '
-              'lastIdx=${rawItems.isNotEmpty ? rawItems.last['idx'] : '-'} '
+              'firstIdx=${firstIdx ?? '-'} lastIdx=${lastIdx ?? '-'} '
+              'rawFirstIdx=${rawFirstIdx ?? '-'} rawLastIdx=${rawLastIdx ?? '-'} '
               'firstBvid=${list.isNotEmpty ? list.first.bvid : '-'}',
           maxTimes: 5,
           repeatEvery: 50,
         );
       }
-      return Success(list);
+      return Success(
+        RcmdAppFeedResult(
+          items: list,
+          rawCount: rawItems.length,
+          rawFirstIdx: rawFirstIdx,
+          rawLastIdx: rawLastIdx,
+        ),
+      );
     } else {
       if (logParams) {
         DiagLog.log(
           'rcmd.diag.fail',
-          '推荐请求失败 mode=$paramsMode idx=$freshIdx code=${res.data['code']} '
+          '推荐请求失败 mode=$paramsMode idx=$idx trigger=${trigger.name} '
+              'code=${res.data['code']} '
               'status=${res.statusCode} msg=${res.data['message']}',
           maxTimes: 5,
           repeatEvery: 50,
