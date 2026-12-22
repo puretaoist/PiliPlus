@@ -2,6 +2,13 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-15 推荐请求诊断日志
+
+- 推荐设置新增默认关闭的「推荐请求日志（诊断）」：开启后 App 推荐会按
+  `mode=piliplus|bbspace` 记录完整请求参数、返回与过滤条数、首尾 `idx` 和
+  首条 `bvid`，便于对比 BBSPACE 测试参数是否产生差异；日志经 `DiagLog` 节流，
+  且不记录 `access_key`、`sign` 等凭据。
+
 ## 2026-12-15 评论、缓存、直播与播放可靠性
 
 - 移除旧「大肥鱼」AI 评论识别与屏蔽：删除本地评分、徽标、**标记/屏蔽疑似

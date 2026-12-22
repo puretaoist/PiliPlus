@@ -708,6 +708,9 @@ abstract final class Pref {
   static bool get rcmdBbsParams =>
       _setting.get(SettingBoxKey.rcmdBbsParams, defaultValue: false);
 
+  static bool get rcmdDiagLog =>
+      _setting.get(SettingBoxKey.rcmdDiagLog, defaultValue: false);
+
   static bool get applyFilterToRelatedVideos => _setting.get(
     SettingBoxKey.applyFilterToRelatedVideos,
     defaultValue: true,

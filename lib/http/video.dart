@@ -159,7 +159,10 @@ abstract final class VideoHttp {
     required int freshIdx,
   }) async {
     final isCold = freshIdx == 0;
-    final params = Pref.rcmdBbsParams
+    final useBbsParams = Pref.rcmdBbsParams;
+    final logParams = useBbsParams || Pref.rcmdDiagLog;
+    final paramsMode = useBbsParams ? 'bbspace' : 'piliplus';
+    final params = useBbsParams
         ? <String, Object>{
             'auto_refresh_state': 1,
             'autoplay_card': 11,
@@ -237,6 +240,17 @@ abstract final class VideoHttp {
             'statistics': Constants.statisticsApp,
             'voice_balance': 0,
           };
+    if (logParams) {
+      // 必须在请求前序列化：AccountManager 随后会向该 map 写入 access_key/sign
+      DiagLog.log(
+        'rcmd.diag.req',
+        '推荐请求诊断 mode=$paramsMode idx=$freshIdx cold=$isCold '
+            'loggedIn=${Accounts.get(.recommend).isLogin} '
+            'params=${jsonEncode(params)}',
+        maxTimes: 5,
+        repeatEvery: 50,
+      );
+    }
     final res = await Request().get(
       Api.recommendListApp,
       queryParameters: params,
@@ -257,8 +271,9 @@ abstract final class VideoHttp {
       ),
     );
     if (res.data['code'] == 0) {
+      final rawItems = res.data['data']['items'];
       final list = <RcmdVideoItemAppModel>[];
-      for (final i in res.data['data']['items']) {
+      for (final i in rawItems) {
         // 屏蔽推广和拉黑用户
         if (_filterAppRcmd(i)) continue;
         final videoItem = RcmdVideoItemAppModel.fromJson(i);
@@ -266,8 +281,29 @@ abstract final class VideoHttp {
           list.add(videoItem);
         }
       }
+      if (logParams) {
+        DiagLog.log(
+          'rcmd.diag.res',
+          '推荐响应诊断 mode=$paramsMode idx=$freshIdx code=0 '
+              'raw=${rawItems.length} kept=${list.length} '
+              'firstIdx=${rawItems.isNotEmpty ? rawItems.first['idx'] : '-'} '
+              'lastIdx=${rawItems.isNotEmpty ? rawItems.last['idx'] : '-'} '
+              'firstBvid=${list.isNotEmpty ? list.first.bvid : '-'}',
+          maxTimes: 5,
+          repeatEvery: 50,
+        );
+      }
       return Success(list);
     } else {
+      if (logParams) {
+        DiagLog.log(
+          'rcmd.diag.fail',
+          '推荐请求失败 mode=$paramsMode idx=$freshIdx code=${res.data['code']} '
+              'status=${res.statusCode} msg=${res.data['message']}',
+          maxTimes: 5,
+          repeatEvery: 50,
+        );
+      }
       return Error(res.data['message']);
     }
   }
