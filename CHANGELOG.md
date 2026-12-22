@@ -2,6 +2,15 @@
 
 本文件记录本 fork（puretaoist/PiliPlus）相对上游 bggRGjQaUbCoE/PiliPlus 的改动。
 
+## 2026-12-15 清理推荐实验开关（fork-2.2.1.9）
+
+- 删除设置页的「BBSPACE 推荐参数（测试）」和「推荐请求日志（诊断）」开关，
+  同时移除 BBSPACE 参数分支、设备型号查询以及 `rcmd.diag.req/res/fail`
+  正常请求日志。
+- App 推荐统一使用当前 PiliPlus 参数；仅保留重试、回退和失败等异常诊断日志。
+- 验证：`rcmd_app_feed_test`、`flutter analyze --no-pub --no-fatal-infos`
+  0 error / 0 warning。
+
 ## 2026-12-15 首页推荐真实游标、合并去重与回退
 
 - App 推荐条目保存服务端返回的 `idx`。请求按触发场景成套发送：

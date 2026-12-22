@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
@@ -48,7 +47,6 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:protobuf/protobuf.dart';
@@ -57,19 +55,6 @@ import 'package:protobuf/protobuf.dart';
 abstract final class VideoHttp {
   static RegExp zoneRegExp = RegExp(Pref.banWordForZone, caseSensitive: false);
   static bool enableFilter = zoneRegExp.pattern.isNotEmpty;
-  static String? _deviceModel;
-
-  static Future<String> _deviceName() async {
-    if (_deviceModel != null) return _deviceModel!;
-    try {
-      _deviceModel = Platform.isAndroid
-          ? (await DeviceInfoPlugin().androidInfo).model
-          : Platform.operatingSystem;
-    } catch (_) {
-      _deviceModel = 'android';
-    }
-    return _deviceModel!;
-  }
 
   // 首页推荐视频
   //
@@ -160,30 +145,12 @@ abstract final class VideoHttp {
     required int idx,
     required RcmdAppTrigger trigger,
   }) async {
-    final isCold = trigger == RcmdAppTrigger.initial;
     final loggedIn = Accounts.get(.recommend).isLogin;
-    final useBbsParams = Pref.rcmdBbsParams;
-    final logParams = useBbsParams || Pref.rcmdDiagLog;
-    final paramsMode = useBbsParams ? 'bbspace' : 'piliplus';
-    final deviceName = useBbsParams ? await _deviceName() : 'android';
     final params = RcmdAppRequestBuilder.build(
       idx: idx,
       trigger: trigger,
-      useBbsParams: useBbsParams,
       loggedIn: loggedIn,
-      deviceName: deviceName,
     );
-    if (logParams) {
-      // 必须在请求前序列化：AccountManager 随后会向该 map 写入 access_key/sign
-      DiagLog.log(
-        'rcmd.diag.req',
-        '推荐请求诊断 mode=$paramsMode idx=$idx trigger=${trigger.name} '
-            'cold=$isCold loggedIn=$loggedIn '
-            'params=${jsonEncode(params)}',
-        maxTimes: 5,
-        repeatEvery: 50,
-      );
-    }
     final res = await Request().get(
       Api.recommendListApp,
       queryParameters: params,
@@ -206,59 +173,27 @@ abstract final class VideoHttp {
     if (res.data['code'] == 0) {
       final rawItems = res.data['data']['items'];
       final list = <BaseRcmdVideoItemModel>[];
-      int? firstIdx;
-      int? lastIdx;
       for (final i in rawItems) {
         // 屏蔽推广和拉黑用户
         if (_filterAppRcmd(i)) continue;
         final videoItem = RcmdVideoItemAppModel.fromJson(i);
         if (!RecommendFilter.filterWithExempt(videoItem)) {
           list.add(videoItem);
-          if (videoItem.idx case final idx?) {
-            firstIdx ??= idx;
-            lastIdx = idx;
-          }
         }
       }
-      int? rawFirstIdx;
       int? rawLastIdx;
       for (final i in rawItems) {
         if (RcmdVideoItemAppModel.parseIdx(i['idx']) case final idx?) {
-          rawFirstIdx ??= idx;
           rawLastIdx = idx;
         }
-      }
-      if (logParams) {
-        DiagLog.log(
-          'rcmd.diag.res',
-          '推荐响应诊断 mode=$paramsMode idx=$idx trigger=${trigger.name} code=0 '
-              'raw=${rawItems.length} kept=${list.length} '
-              'firstIdx=${firstIdx ?? '-'} lastIdx=${lastIdx ?? '-'} '
-              'rawFirstIdx=${rawFirstIdx ?? '-'} rawLastIdx=${rawLastIdx ?? '-'} '
-              'firstBvid=${list.isNotEmpty ? list.first.bvid : '-'}',
-          maxTimes: 5,
-          repeatEvery: 50,
-        );
       }
       return Success(
         RcmdAppFeedResult(
           items: list,
-          rawCount: rawItems.length,
-          rawFirstIdx: rawFirstIdx,
           rawLastIdx: rawLastIdx,
         ),
       );
     } else {
-      if (logParams) {
-        DiagLog.log(
-          'rcmd.diag.fail',
-          '推荐请求失败 mode=$paramsMode idx=$idx trigger=${trigger.name} '
-              'code=${res.data['code']} '
-              'status=${res.statusCode} msg=${res.data['message']}',
-          maxTimes: 5,
-          repeatEvery: 50,
-        );
-      }
       return Error(res.data['message']);
     }
   }

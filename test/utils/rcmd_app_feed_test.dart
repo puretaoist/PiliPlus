@@ -139,7 +139,6 @@ void _testMergeRefresh() {
 void _testRequestParams() {
   void verify({
     required RcmdAppTrigger trigger,
-    required bool bbs,
     required bool login,
     required int flush,
     required String pull,
@@ -149,56 +148,48 @@ void _testRequestParams() {
     final params = RcmdAppRequestBuilder.build(
       idx: 1234,
       trigger: trigger,
-      useBbsParams: bbs,
       loggedIn: login,
-      deviceName: 'device-x',
     );
-    _eq(params['idx'], 1234, '${trigger.name}/$bbs idx');
-    _eq(params['flush'], flush, '${trigger.name}/$bbs flush');
-    _eq(params['pull'], pull, '${trigger.name}/$bbs pull');
-    _eq(params['open_event'], openEvent, '${trigger.name}/$bbs open_event');
-    _eq(params['login_event'], loginEvent, '${trigger.name}/$bbs login_event');
+    _eq(params['idx'], 1234, '${trigger.name} idx');
+    _eq(params['flush'], flush, '${trigger.name} flush');
+    _eq(params['pull'], pull, '${trigger.name} pull');
+    _eq(params['open_event'], openEvent, '${trigger.name} open_event');
+    _eq(params['login_event'], loginEvent, '${trigger.name} login_event');
     _check(!params.containsKey('access_key'), 'must not add access_key');
   }
 
-  for (final bbs in [false, true]) {
-    verify(
-      trigger: RcmdAppTrigger.initial,
-      bbs: bbs,
-      login: true,
-      flush: 0,
-      pull: 'true',
-      openEvent: 'cold',
-      loginEvent: 2,
-    );
-    verify(
-      trigger: RcmdAppTrigger.initial,
-      bbs: bbs,
-      login: false,
-      flush: 0,
-      pull: 'true',
-      openEvent: 'cold',
-      loginEvent: 1,
-    );
-    verify(
-      trigger: RcmdAppTrigger.refresh,
-      bbs: bbs,
-      login: true,
-      flush: 6,
-      pull: 'true',
-      openEvent: 'hot',
-      loginEvent: 0,
-    );
-    verify(
-      trigger: RcmdAppTrigger.loadMore,
-      bbs: bbs,
-      login: true,
-      flush: 8,
-      pull: 'false',
-      openEvent: 'hot',
-      loginEvent: 0,
-    );
-  }
+  verify(
+    trigger: RcmdAppTrigger.initial,
+    login: true,
+    flush: 0,
+    pull: 'true',
+    openEvent: 'cold',
+    loginEvent: 2,
+  );
+  verify(
+    trigger: RcmdAppTrigger.initial,
+    login: false,
+    flush: 0,
+    pull: 'true',
+    openEvent: 'cold',
+    loginEvent: 1,
+  );
+  verify(
+    trigger: RcmdAppTrigger.refresh,
+    login: true,
+    flush: 6,
+    pull: 'true',
+    openEvent: 'hot',
+    loginEvent: 0,
+  );
+  verify(
+    trigger: RcmdAppTrigger.loadMore,
+    login: true,
+    flush: 8,
+    pull: 'false',
+    openEvent: 'hot',
+    loginEvent: 0,
+  );
 }
 
 void main() {

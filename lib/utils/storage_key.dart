@@ -56,8 +56,6 @@ abstract final class SettingBoxKey {
       minPlayForRcmd = 'minPlayForRcmd',
       minLikeRatioForRecommend = 'minLikeRatioForRecommend',
       exemptFilterForFollowed = 'exemptFilterForFollowed',
-      rcmdBbsParams = 'rcmdBbsParams',
-      rcmdDiagLog = 'rcmdDiagLog',
       banWordForRecommend = 'banWordForRecommend',
       applyFilterToRelatedVideos = 'applyFilterToRelatedVideos',
       autoUpdate = 'autoUpdate',

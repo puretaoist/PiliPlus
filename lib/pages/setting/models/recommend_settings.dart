@@ -52,27 +52,6 @@ List<SettingsModel> get recommendSettings => [
       }
     },
   ),
-  SwitchModel(
-    title: 'BBSPACE 推荐参数（测试）',
-    subtitle: 'App 推荐改用 BBSPACE 请求参数，保留当前登录身份与游标逻辑',
-    leading: const Icon(Icons.science_outlined),
-    setKey: SettingBoxKey.rcmdBbsParams,
-    defaultVal: false,
-    onChanged: (_) {
-      try {
-        Get.find<RcmdController>()
-          ..lastRefreshAt = null
-          ..onReload();
-      } catch (_) {}
-    },
-  ),
-  const SwitchModel(
-    title: '推荐请求日志（诊断）',
-    subtitle: '记录普通与 BBSPACE 模式的请求参数和响应摘要，开启后刷新首页生效',
-    leading: Icon(Icons.receipt_long_outlined),
-    setKey: SettingBoxKey.rcmdDiagLog,
-    defaultVal: false,
-  ),
   NormalModel(
     title: '内容偏好调节',
     subtitle: '管理首页推荐的内容偏好标签，与官方账号互通',

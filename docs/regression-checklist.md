@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 1 | 播放 → mobile 心跳归因 | `http/video.dart` `mobileHeartBeat`、`pl_player/controller.dart` `send()` | **本地脚本** `bilibili/hb_verify.py`（code=0）；真机日志不应出现 `heartbeat.fail`（成功不写日志） |
 | 2 | 播放 → 观看进度/历史 | `pl_player/controller.dart` `_writePlaybackProgress`（**web 心跳** `http/video.dart` `heartBeat`）、无 csrf 时退 `http/video.dart` `reportHistory` | 看视频 1 分钟 → 退出 → 历史页**显示刚看的进度**且点进去从该处续播；日志不应出现 `history.app.fail`（-400 刷屏） |
-| 3 | 首页 → 推荐加载/刷新 | `pages/rcmd/controller.dart`、`utils/rcmd_app_feed_policy.dart` | 首页首次加载 + 下拉刷新 + 加载更多；诊断日志检查 `idx`/`flush`/`pull`/`open_event`/`login_event` 及 `rcmd.fallback.web` |
+| 3 | 首页 → 推荐加载/刷新 | `pages/rcmd/controller.dart`、`utils/rcmd_app_feed_policy.dart` | 首页首次加载 + 下拉刷新 + 加载更多；确认不重复、不空白，异常时检查 `rcmd.fallback.web` |
 | 4 | 4K/app 流探测 | `pages/video/controller.dart` `_probeGrpcStream` | 播放视频，日志无 `grpc.unreachable`（有则回退 web，属预期） |
 | 5 | 内容偏好读写 | `http/recommend_label.dart`、`pages/recommend_label/view.dart` | **本地脚本** `bilibili/uinterest_verify.py <access_key>`（只读）+ `--write`（可回滚读写回环，应全绿）；真机：编辑页勾选/取消 → 完成 → 重进页面确认标签变了 |
 | 6 | 弹幕渲染 | `scripts/danmaku_throttle.patch` | 开弹幕播放，肉眼确认流畅度 |
@@ -141,10 +141,8 @@
 
 - **只记出问题的事**：正常播放/正常读写不写日志，日志里出现的每一行都应该
   指示"有东西不对"。加日志前先问：这行在一切正常时会不会出现？会就别加
-- **显式诊断开关例外**：用户主动开启的测试模式（如「BBSPACE 推荐参数（测试）」，
-  `rcmd.diag.*`；或普通/BBSPACE 共用「推荐请求日志（诊断）」）可以记录脱敏后的
-  请求参数与响应摘要，便于 A/B 对比线上行为；必须用 `DiagLog.log` 节流，且不得
-  记录 `access_key`、`sign` 等凭据
+- 正常请求/响应路径不写日志；参数正确性由纯 Dart 用例守护，只在失败、重试、
+  回退或降级时记录，且不得记录 `access_key`、`sign` 等凭据
 - 统一走 `lib/utils/diag_log.dart`（`DiagLog.log` 节流 / `DiagLog.once` 只记一次），
   **不要**直接写 `Utils.reportError('[DIAG] ...')`：同一个失败每次重试都写一行，
   会刷爆日志（2026-09-11 实测一次运行 514 行、700KB）

@@ -7,14 +7,10 @@ import 'package:PiliPlus/utils/rcmd_app_feed_policy.dart';
 
 class RcmdAppFeedResult {
   final List<BaseRcmdVideoItemModel> items;
-  final int rawCount;
-  final int? rawFirstIdx;
   final int? rawLastIdx;
 
   const RcmdAppFeedResult({
     required this.items,
-    required this.rawCount,
-    this.rawFirstIdx,
     this.rawLastIdx,
   });
 }

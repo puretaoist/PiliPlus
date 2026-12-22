@@ -5,61 +5,12 @@ abstract final class RcmdAppRequestBuilder {
   static Map<String, Object> build({
     required int idx,
     required RcmdAppTrigger trigger,
-    required bool useBbsParams,
     required bool loggedIn,
-    required String deviceName,
   }) {
     final isCold = trigger == RcmdAppTrigger.initial;
     final loginEvent = isCold ? (loggedIn ? 2 : 1) : 0;
     final openEvent = isCold ? 'cold' : 'hot';
     final pull = trigger.pull ? 'true' : 'false';
-    if (useBbsParams) {
-      return <String, Object>{
-        'auto_refresh_state': 1,
-        'autoplay_card': 11,
-        'autoplay_timestamp': 0,
-        'build': 8430300,
-        'client_attr': 0,
-        'c_locale': 'zh_CN',
-        'channel': 'master',
-        'column': 2,
-        'column_timestamp': 0,
-        'device': 'phone',
-        'device_name': deviceName,
-        'device_type': 0,
-        'disable_rcmd': 0,
-        'flush': trigger.flush,
-        'fnval': 272,
-        'fnver': 0,
-        'force_host': 0,
-        'fourk': 0,
-        'guidance': 0,
-        'https_url_req': 0,
-        'idx': idx,
-        'inline_danmu': 2,
-        'inline_sound': 1,
-        'inline_sound_cold_state': 2,
-        'interest_id': 0,
-        'login_event': loginEvent,
-        'mobi_app': 'android_i',
-        'network': 'wifi',
-        'open_event': openEvent,
-        'platform': 'android',
-        'player_extra_content': '{"short_edge":"1080","long_edge":"1920"}',
-        'player_net': 1,
-        'pull': pull,
-        'qn': 80,
-        'qn_policy': 0,
-        'recsys_mode': 0,
-        's_locale': 'zh_CN',
-        'splash_creative_id': 0,
-        'splash_id': '',
-        'statistics': Constants.statisticsApp,
-        'video_mode': 1,
-        'voice_balance': 1,
-        'volume_balance': 1,
-      };
-    }
     return <String, Object>{
       'build': 8430300,
       'c_locale': 'zh_CN',

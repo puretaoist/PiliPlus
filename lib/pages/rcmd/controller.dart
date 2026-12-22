@@ -133,8 +133,6 @@ class RcmdController extends CommonListController with RefreshImplMixin {
         return Success(
           RcmdAppFeedResult(
             items: items,
-            rawCount: feed.rawCount,
-            rawFirstIdx: feed.rawFirstIdx,
             rawLastIdx: feed.rawLastIdx,
           ),
         );
@@ -199,7 +197,6 @@ class RcmdController extends CommonListController with RefreshImplMixin {
       return Success(
         RcmdAppFeedResult(
           items: result,
-          rawCount: response.length,
         ),
       );
     }
